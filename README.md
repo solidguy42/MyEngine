@@ -9,12 +9,12 @@ Yeni sohbette önce bu dosyayı oku.
 
 ## Son durum
 - Son teslim edilen sürüm: step61 (oda koduyla internetten online, 3D sesli sohbet).
-- Depodaki dosyaların step61 olduğu henüz kontrol edilmedi.
+- Depo kontrol edildi: step61. step62'de ilk silah sırası ve rakibin kafa/gövde dönmesi eklendi (engine/RuletNet.cs); oyunda denenmedi.
 - step61 iki bilgisayarla ve gerçek sunucularla geliştirici tarafında denenmedi.
 
 ## Sıradaki işler
-- [ ] Online'da ilk silah sırayla değişsin (hep odayı açana gelmesin).
-- [ ] Oyuncu modeli bakışa göre kafa ve gövdesini çevirsin.
+- [x] Online'da ilk silah sırayla değişsin (hep odayı açana gelmesin).
+- [x] Oyuncu modeli bakışa göre kafa ve gövdesini çevirsin.
 - [ ] Pompalı (psx_shotgun): revolver gibi her şeye uysun, iki elle kullanılsın.
 - [ ] Online'da silah seçilsin, sonradan değiştirilebilsin.
 - [ ] Ayarlardan iki reload türü: masadan mermileri elle takma ve mevcut minigame.
