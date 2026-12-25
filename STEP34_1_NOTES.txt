@@ -1,0 +1,26 @@
+MyEngine STEP 34.1 - Foam Overhaul
+
+Based on the supplied STEP 34 project.
+
+Changes:
+- Replaced textures/foam.jpg with a new 1024x1024 seamless grayscale foam mask.
+  Bright values represent thin, irregular foam filaments and sparse bubble rims;
+  dark values preserve open-water gaps.
+- Reworked the foam section in shaders/water.frag:
+  - three advected texture scales to reduce obvious repetition;
+  - separate shoreline swash, receding rills, wave crest and impact sources;
+  - source-driven thresholding to preserve narrow lace channels;
+  - restrained soft foam body beneath dense surf;
+  - lighting-aware off-white foam instead of a flat white overlay.
+- Kept GLSL #version 120, existing sampler names, texture units, engine light-slot
+  interface, ripple simulation format, and scene depth/reflection interfaces.
+- No new C# APIs, uniforms, texture units, dependencies, or material IDs.
+
+Validation:
+- Source and asset package prepared; this environment does not provide the
+  Windows OpenGL runtime or the target GPU driver, so runtime rendering has not
+  been verified here.
+- Test with the camera close to the shoreline and compare at the same camera,
+  time-of-day and resolution as STEP 34.
+- If foam is too dense: raise lineThreshold's lower endpoint (0.31) toward 0.38.
+- If foam is too sparse: lower lineThreshold's upper endpoint (0.58) toward 0.52.

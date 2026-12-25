@@ -1,0 +1,18 @@
+MyEngine step33 - shoreline and sand material pass
+
+Based on the supplied reference frames:
+- Improved multi-scale breakup of the wet/dry shoreline mask.
+- Added subtle world-space macro albedo variation to reduce visible texture repetition.
+- Added restrained fine-scale variation without another texture sample.
+- Made wet sand darker and smoother, while retaining the existing normal/roughness maps for dry sand.
+- Preserved the existing OpenGL 2.1 / GLSL 1.20 shader interface and material IDs.
+
+Files changed:
+- shaders/light.frag
+
+No new uniforms, textures, render targets, or engine-side dependencies were added.
+
+Validation:
+- Static source review only. The project archive does not include a solution/project file or a Windows runtime in this environment.
+- Run the editor and inspect the shoreline at the same camera/time as Step32.
+- If the shoreline becomes too broad or too patchy, revert only the sand block in shaders/light.frag.

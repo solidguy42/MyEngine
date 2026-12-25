@@ -1,0 +1,33 @@
+MyEngine STEP 34 - Advanced Ocean & Shoreline Rendering
+
+Major cohesive rendering pass based on the supplied reference frames.
+
+Changed:
+- shaders/water.vert
+  - Replaced the small set of uniform sine waves with a multi-directional swell field.
+  - Added broad, medium and fine wave bands with distance/depth fading.
+  - Kept the existing 256x256 simulation ripple map and its engine-provided uniforms.
+  - Exported a crest signal for fragment-level breaking foam.
+
+- shaders/water.frag
+  - Matched the fragment normal height field to the new directional wave model.
+  - Added distance-aware normal sampling to reduce far-water sparkle.
+  - Reworked shoreline swash using multi-scale moving noise.
+  - Added distinct crest foam, shore-break foam, receding rills and simulated impact foam.
+  - Advected two foam texture layers at different scales/directions to reduce obvious repetition.
+  - Preserved existing SSR sceneColor/sceneDepth inputs, sky/cloud lighting, depth map, and ripple/foam samplers.
+
+Compatibility:
+- Retains #version 120.
+- No new C# APIs, uniforms, texture units, material IDs, or framebuffer dependencies.
+- Existing Water simulation and scene interfaces are unchanged.
+
+Validation:
+- Source-level patch only; no Windows/OpenGL runtime is available here to compile and run the engine.
+- Test at the same camera/time as Step33, then inspect:
+  1. distant swell silhouette,
+  2. shoreline foam width and motion,
+  3. water around rocks,
+  4. close-up foam texture tiling,
+  5. frame rate.
+- If a driver reports a shader compile error, capture the exact shader log before changing unrelated files.

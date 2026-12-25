@@ -1,0 +1,25 @@
+MyEngine step32 - first visual calibration pass
+
+Changed:
+- shaders/post.frag
+
+Why:
+The previous post pass applied strong corner darkening, contrast shaping and ambient-occlusion darkening. The exposure compensation also multiplied the already-adapted exposure by only 0.55..0.80, which can crush the shaded sand and palm detail.
+
+Adjustments:
+- Raised post exposure compensation to 0.72..0.90 while retaining the existing adaptive exposure in engine/Post.cs.
+- Reduced SSAO darkening from 0.60 to 0.42.
+- Reduced light-shaft contribution slightly to avoid adding a strong artificial veil.
+- Reduced contrast shaping and vignette so the beach midtones remain visible.
+- Reduced saturation and made the cool-shadow/warm-highlight grade subtler, preserving the sunset palette.
+
+No rendering architecture, shader interface, framebuffer setup, material IDs, or scene data changed.
+
+Test:
+1. Run run.bat from the MyEngine folder.
+2. Load the same beach scene.
+3. Keep the same camera position, sun/time, resolution and editor layout.
+4. Compare against the step31 screenshot. Check especially shadowed sand, palm trunks, and the transition around the bright sun reflection.
+
+Rollback:
+Replace shaders/post.frag with the copy from the original step31 archive.
