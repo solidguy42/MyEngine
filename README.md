@@ -1,0 +1,37 @@
+# MyEngine / Rulet
+
+Yeni sohbette önce bu dosyayı oku.
+
+## Proje
+- Kendi oyun motorumuz (C#, GLSL). Oyun: revolverli rulet.
+- `rulet.bat` derleyip açar, `kur.bat` .NET kurar, `oyna.bat` arkadaş içindir.
+- Kullanıcıyla Türkçe, "dayı" diye samimi konuşuyoruz. GitHub'ı yeni öğreniyor, adımlar basit anlatılsın.
+
+## Son durum
+- Son teslim edilen sürüm: step61 (oda koduyla internetten online, 3D sesli sohbet).
+- Depodaki dosyaların step61 olduğu henüz kontrol edilmedi.
+- step61 iki bilgisayarla ve gerçek sunucularla geliştirici tarafında denenmedi.
+
+## Sıradaki işler
+- [ ] Online'da ilk silah sırayla değişsin (hep odayı açana gelmesin).
+- [ ] Oyuncu modeli bakışa göre kafa ve gövdesini çevirsin.
+- [ ] Pompalı (psx_shotgun): revolver gibi her şeye uysun, iki elle kullanılsın.
+- [ ] Online'da silah seçilsin, sonradan değiştirilebilsin.
+- [ ] Ayarlardan iki reload türü: masadan mermileri elle takma ve mevcut minigame.
+- [ ] Daha gerçekçi gore.
+- [ ] Sonra: 8 kişilik masa, free roam ve haritalar, büyük training range, yeni silahlar.
+
+## Dosya düzeni
+GitHub'a siteden yüklenirken bazı model dosyaları en dışa düştü. Doğru yerleri:
+
+| Klasör | Dosyalar |
+|---|---|
+| models/rulet | rigged_arms.glb, revolver.glb, bot.bin, CREDIT.txt (küçük olan) |
+| models/car | body.mesh, wheel.mesh |
+| models/world | village.mesh, land.mesh, bush.mesh, fern.mesh, plants.bin |
+| models/palm | palm.mesh, 0.png - 4.png, CREDIT.txt (büyük olan) |
+
+İki CREDIT dosyasından biri diğerinin üstüne yazılmış olabilir, kontrol et.
+
+## Her sürümden sonra
+Bu dosyadaki "Son durum" ve "Sıradaki işler" güncellensin.
