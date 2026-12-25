@@ -29,7 +29,7 @@ partial class Rulet
 
     void ResetRange()
     {
-        casings.Clear(); shells.Clear();
+        casings.Clear(); shells.Clear(); wasLoading = keepGrip = false; carrying = false;
         fear = shock = 0;
         for (int i = 0; i < 6; i++) chambers[i] = 1;
         hits = shots = 0;
@@ -314,6 +314,7 @@ partial class Rulet
 
         Room();
         DrawShells();
+        DrawRounds();
         if (range) DrawTargets(); else if (Net) DrawFoe(); else bot.Draw();
         blood.Draw();
         DrawArm(right);
@@ -383,6 +384,7 @@ partial class Rulet
             Matrix4x4.Identity, spin,
             Around(0.098f, 0.183f, Matrix4x4.CreateRotationZ(pull > 0.95f ? 0 : -0.6f * pull)),
             Around(0.047f, 0.145f, Matrix4x4.CreateRotationZ(0.35f * pull)) };
+        if (HandLoading) moves[1] *= Matrix4x4.CreateTranslation(0, -0.012f, open * 0.035f); // cylinder swung out
         Matrix4x4 whirl = Around(0.042f, 0.12f, Matrix4x4.CreateRotationZ(twirl));
         var all = Array.ConvertAll(moves, m => m * whirl * gunFit * where);
         var pos = new Vector3[gun.Pos.Length];
@@ -394,6 +396,7 @@ partial class Rulet
         }
         Gl.glColor3f(1, 1, 1);
         Mesh(gun, pos, nor, null);
+        if (HandLoading) DrawChambers(all[1]);
     }
 
     // ---------------------------------------------------------------- menus and on-screen things
@@ -416,7 +419,8 @@ partial class Rulet
             if (range)
             {
                 ui.Text("HITS " + hits + " / " + shots, 30 * s, 36 * s, 24 * s, 1, 0.9f, 0.7f, 1, 0);
-                if (reloading) Reload();
+                if (reloading && !ByHand) Reload();
+                if (ByHand && reloading) ui.Text("LOADED " + Loaded + " / 6", ui.W - 130 * s, 36 * s, 24 * s, 1, 0.9f, 0.7f);
             }
             if (Over && ui.Click) { if (Net) AskNewRound(); else NewRound(false); }
             if (Net && talking > 0) ui.Text("MIC", w - 60 * s, 36 * s, 22 * s, 0.4f, 1, 0.4f);
@@ -461,7 +465,7 @@ partial class Rulet
 
     void Settings(float x, float top, Action<string, float> title)
     {
-        float s = ui.S, row = 37 * s, y = top - 30 * s;
+        float s = ui.S, row = 33 * s, y = top - 40 * s;
         title("SETTINGS", 44);
         // a row: name on the left, arrows around the value
         int Choice(string name, string value)
@@ -482,6 +486,7 @@ partial class Rulet
         int fps = Options.FpsSteps[Options.Fps];
         Options.Fps = Math.Clamp(Options.Fps + Choice("FPS limit", fps == 0 ? "OFF" : fps.ToString()), 0, Options.FpsSteps.Length - 1);
         if (Choice("Window", Options.Fullscreen ? "FULLSCREEN" : "WINDOWED") != 0) Options.Fullscreen = !Options.Fullscreen;
+        if (Choice("Reload", Options.ReloadKind == 1 ? "BY HAND" : "MINIGAME") != 0) { Options.ReloadKind = 1 - Options.ReloadKind; reloading = false; }
         if (Choice("Blood", Options.Gore ? "ON" : "OFF") != 0) Options.Gore = !Options.Gore;
         if (Choice("Motion blur", Options.Blur ? "ON" : "OFF") != 0) Options.Blur = !Options.Blur;
         Options.Voice = (Options.Voice + 3 + Choice("Voice chat", new[] { "OFF", "OPEN MIC", "HOLD V" }[Options.Voice])) % 3;

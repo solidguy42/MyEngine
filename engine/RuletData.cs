@@ -9,6 +9,7 @@ static class Options
 {
     public static int Mouse = 10, Volume = 8, Quality = 2, Fps = 3;
     public static int Gun; // 0 revolver, 1 shotgun
+    public static int ReloadKind; // 0 the minigame, 1 by hand from the table
     public static int Voice = 1, VoiceVolume = 6, MicLevel = 6;
     public static bool Gore = true, Fullscreen = false, Blur = true;
     public static readonly int[] FpsSteps = { 30, 60, 75, 144, 240, 0 };
@@ -42,6 +43,7 @@ static class Options
                 else if (p[0] == "quality") Quality = Math.Clamp(v, 0, 2);
                 else if (p[0] == "fps") Fps = Math.Clamp(v, 0, FpsSteps.Length - 1);
                 else if (p[0] == "gun") Gun = Math.Clamp(v, 0, 1);
+                else if (p[0] == "reload") ReloadKind = Math.Clamp(v, 0, 1);
                 else if (p[0] == "voice") Voice = Math.Clamp(v, 0, 2);
                 else if (p[0] == "vvol") VoiceVolume = Math.Clamp(v, 0, 10);
                 else if (p[0] == "mic") MicLevel = Math.Clamp(v, 1, 10);
@@ -57,7 +59,7 @@ static class Options
     public static void Save()
     {
         var lines = new List<string> { "mouse=" + Mouse, "volume=" + Volume, "quality=" + Quality, "fps=" + Fps,
-            "gun=" + Gun, "voice=" + Voice, "vvol=" + VoiceVolume, "mic=" + MicLevel, "gore=" + (Gore ? 1 : 0), "blur=" + (Blur ? 1 : 0), "fullscreen=" + (Fullscreen ? 1 : 0) };
+            "gun=" + Gun, "reload=" + ReloadKind, "voice=" + Voice, "vvol=" + VoiceVolume, "mic=" + MicLevel, "gore=" + (Gore ? 1 : 0), "blur=" + (Blur ? 1 : 0), "fullscreen=" + (Fullscreen ? 1 : 0) };
         for (int i = 0; i < Bind.Length; i++) lines.Add("key" + i + "=" + (int)Bind[i]);
         try { File.WriteAllLines("rulet.cfg", lines); }
         catch (Exception) { } // a read-only folder only means settings are not remembered

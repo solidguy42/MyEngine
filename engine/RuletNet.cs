@@ -146,13 +146,13 @@ partial class Rulet
         if (!live)
         {
             RuletSound.Play("click");
-            if (mine && shotgun) Rack();
+            if (shotgun) Rack(false);
             line.Say(!self ? "BLANK! " + (mine ? "You" : "Your friend") + " must shoot twice under the chin." : passed ? "Click... still alive." : "Click. One more.", 3);
         }
         else
         {
             RuletSound.Play(shotgun ? "boom" : "bang"); flash = 0.09f; flashAt = from; shock = 1;
-            if (mine && shotgun) Rack();
+            if (shotgun) Rack(true);
             if (mine) { gunHand.Speed += Vector3.TransformNormal(new Vector3(0, 0.5f, 1.1f), gunHand.HandRot); recoil = 0.55f; }
             tracerFrom = from; tracerTo = from + way * (hit ? Vector3.Distance(from, mine ? foeHead : Eye) : Obstacle(from, way, out _)); tracer = 0.07f;
             bool iDie = self ? mine : hit && !mine, theyDie = self ? !mine : hit && mine;
@@ -162,7 +162,7 @@ partial class Rulet
                 foeDead = true;
                 Vector3 out_ = self ? Vector3.Normalize(new Vector3(0, 1, -0.3f)) : way;
                 blood.Burst(foeHead, out_, true);
-                if (shotgun) blood.Burst(foeHead, out_, true);
+                if (shotgun) { blood.Burst(foeHead, out_, true); blood.Gib(foeHead, out_, 40); }
                 RuletSound.Play("splat"); Splash(shotgun ? 30 : 14);
             }
             else
@@ -312,6 +312,16 @@ partial class Rulet
         Ball(Vector3.Zero, 0.105f);
         foreach (float x in new[] { -0.038f, 0.038f }) Box(x, 0.02f, 0.1f, 0.018f, 0.012f, 0.01f, 0.02f, 0.02f, 0.02f);
         Box(0, -0.04f, 0.098f, 0.04f, foeTalking > 0 ? 0.025f : 0.006f, 0.01f, 0.1f, 0.02f, 0.02f);
+        if (foeDead && Options.Gore)
+        {
+            var torn = new Random(7);
+            float spread = shotgun ? 0.085f : 0.035f;
+            for (int i = 0; i < (shotgun ? 26 : 7); i++)
+            {
+                Gl.glColor3f(0.1f + (float)torn.NextDouble() * 0.25f, 0.005f, 0.005f);
+                Ball(new Vector3(((float)torn.NextDouble() - 0.5f) * spread, 0.03f + ((float)torn.NextDouble() - 0.5f) * spread, 0.085f), 0.012f + (float)torn.NextDouble() * 0.018f);
+            }
+        }
         Gl.glPopMatrix();
         if (foeRight.Elbow == Vector3.Zero) return; // nothing received yet
         DrawArm(foeRight);

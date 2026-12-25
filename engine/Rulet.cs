@@ -242,6 +242,20 @@ class Bot
     float clock, t = -1, wait, deadFor = -1, spinFor;
     bool fired;
     public bool AtPlayer;
+    List<(Vector3 at, float size)> wounds = new List<(Vector3, float)>(); // on the resting mesh
+
+    // tears a hole where the bullet met the body
+    public void Wound(Vector3 hit, float size)
+    {
+        if (!Blood.On) return;
+        Vector3[] rest = pos[13];
+        int near = 0;
+        for (int i = 1; i < rest.Length; i++)
+            if (Vector3.DistanceSquared(rest[i], hit) < Vector3.DistanceSquared(rest[near], hit)) near = i;
+        wounds.Add((rest[near], size));
+        if (wounds.Count > 6) wounds.RemoveAt(0);
+        shown = (-1, -1, -1); dirty = true;
+    }
     public bool Long; // a shotgun: held in front with both hands
     public Vector3 MuzzleAt, ForendAt; // on the long gun, measured from its grip
     Vector3[] posed = new Vector3[16];
@@ -409,7 +423,7 @@ class Bot
             }
         }
     }
-    public void Reset() { t = -1; deadFor = -1; shown = (-1, -1, -1); }
+    public void Reset() { wounds.Clear(); t = -1; deadFor = -1; shown = (-1, -1, -1); }
 
     // returns true at the moment the bot pulls the trigger
     public bool Update(float seconds)
@@ -591,6 +605,14 @@ class Bot
             {
                 if (part[i] == 0) Gl.glColor3f(0.55f, 0.56f, 0.6f); else Gl.glColor3f(0.16f, 0.2f, 0.32f);
                 Vector3 n = up != null ? up[i] : Vector3.Lerp(fromN[i], toN[i], mix), q = at != null ? at[i] : Vector3.Lerp(from[i], to[i], mix);
+                foreach (var (centre, size) in wounds)
+                {
+                    float off = Vector3.Distance(pos[13][i], centre) / size;
+                    if (off >= 1) continue;
+                    float rough = 0.5f + 0.5f * MathF.Sin(i * 12.9898f); // ragged, not a smooth bowl
+                    q -= Vector3.Normalize(n) * size * (1 - off) * (0.25f + 0.55f * rough);
+                    Gl.glColor3f(0.12f + 0.3f * rough * off, 0.008f, 0.008f);
+                }
                 Gl.glNormal3f(n.X, n.Y, n.Z);
                 Gl.glVertex3f(q.X, q.Y, q.Z);
             }
@@ -606,15 +628,24 @@ class Blood
 {
     public static bool On = true;
     public static float Amount = 1, Wall = -1.945f;
-    struct Drop { public Vector3 At, Speed; public float Size; public bool Chunk; }
+    struct Drop { public Vector3 At, Speed; public float Size, Born; public bool Chunk, Bone; }
     List<Drop> flying = new List<Drop>(), stains = new List<Drop>(), pieces = new List<Drop>();
     Random random = new Random();
-    float pool, spurt;
+    float pool, spurt, time, puff;
+    Vector3 puffAt;
     Vector3 poolAt, spurtAt, spurtWay;
 
     float R() { return (float)random.NextDouble() * 2 - 1; }
     float U() { return (float)random.NextDouble(); }
-    public void Clear() { flying.Clear(); stains.Clear(); pieces.Clear(); pool = spurt = 0; }
+    public void Clear() { flying.Clear(); stains.Clear(); pieces.Clear(); pool = spurt = puff = 0; }
+
+    // lumps of flesh and splinters of bone
+    public void Gib(Vector3 from, Vector3 way, int count)
+    {
+        for (int i = 0; i < (int)(count * Amount); i++)
+            flying.Add(new Drop { At = from, Speed = way * (0.4f + U() * 2.6f) + new Vector3(R(), U() * 1.8f, R()) * 1.1f,
+                Size = 0.007f + U() * U() * 0.022f, Chunk = true, Bone = i % 4 == 0 });
+    }
 
     void Spray(Vector3 from, Vector3 way, int count, float speed)
     {
@@ -630,7 +661,8 @@ class Blood
         if (head)
             for (int i = 0; i < (int)(26 * Amount); i++)
                 flying.Add(new Drop { At = from, Speed = way * (0.5f + U() * 2.2f) + new Vector3(R(), U() * 1.4f, R()), Size = 0.008f + U() * 0.016f, Chunk = true });
-        spurt = 3.5f; spurtAt = from; spurtWay = way;
+        spurt = head ? 5f : 3.5f; spurtAt = from; spurtWay = way;
+        puff = 0.45f; puffAt = from + way * 0.08f;
     }
 
     // the wound keeps pumping for a while, following the body
@@ -653,6 +685,7 @@ class Blood
 
     public void Update(float dt)
     {
+        time += dt; puff -= dt;
         for (int i = flying.Count - 1; i >= 0; i--)
         {
             Drop d = flying[i];
@@ -663,11 +696,12 @@ class Blood
             if (next.Y <= ground || wall)
             {
                 d.At = wall ? new Vector3(next.X, next.Y, Wall) : new Vector3(next.X, ground + 0.001f + (i % 9) * 0.0001f, next.Z);
-                if (d.Chunk) { d.Speed = Vector3.UnitY; pieces.Add(d); }
+                if (d.Chunk) { d.Speed = Vector3.UnitY; d.Born = time; pieces.Add(d); }
                 else
                 {
                     d.Size *= 2.2f;
                     d.Speed = wall ? Vector3.UnitZ : Vector3.UnitY;
+                    d.Born = time;
                     stains.Add(d);
                     if (stains.Count > 2500 * Amount) stains.RemoveAt(0);
                 }
@@ -693,23 +727,102 @@ class Blood
         }
     }
 
+    // a splash is never a neat circle: every stain gets its own ragged edge
+    static void Splat(Vector3 c, float r, bool upright, float seed, int points)
+    {
+        Vector3 Rim(int k)
+        {
+            float a = k % points * MathF.Tau / points;
+            float wild = MathF.Abs(MathF.Sin(seed * 91.7f + k % points * 7.31f));
+            float far = r * (0.82f + 0.28f * wild + (wild > 0.96f ? 0.4f : 0));
+            float x = MathF.Cos(a) * far, y = MathF.Sin(a) * far;
+            return upright ? new Vector3(c.X + x, c.Y + y, c.Z) : new Vector3(c.X + x, c.Y, c.Z - y);
+        }
+        for (int k = 0; k < points; k++)
+        {
+            Vector3 p = Rim(k), q = Rim(k + 1);
+            Gl.glVertex3f(c.X, c.Y, c.Z); Gl.glVertex3f(p.X, p.Y, p.Z); Gl.glVertex3f(q.X, q.Y, q.Z);
+        }
+    }
+
+    static void Triangle(Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 n = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+        Gl.glNormal3f(n.X, n.Y, n.Z);
+        Gl.glVertex3f(a.X, a.Y, a.Z); Gl.glVertex3f(b.X, b.Y, b.Z); Gl.glVertex3f(c.X, c.Y, c.Z);
+    }
+
+    // an uneven little solid, tumbling while it flies
+    static void Lump(Vector3 c, float r, float turn)
+    {
+        var q = Matrix4x4.CreateFromYawPitchRoll(turn, turn * 1.7f, turn * 0.6f);
+        Vector3 P(float x, float y, float z) { return c + Vector3.Transform(new Vector3(x, y, z) * r, q); }
+        Vector3 a = P(1.3f, 0, 0), b = P(-0.7f, 0.9f, 0.2f), d = P(-0.5f, -0.6f, 0.9f), e = P(-0.4f, -0.3f, -1);
+        Triangle(a, b, d); Triangle(a, e, b); Triangle(a, d, e); Triangle(b, e, d);
+    }
+
     public void Draw()
     {
         if (!On) return;
-        Gl.glColor3f(0.38f, 0.008f, 0.008f);
         Gl.glBegin(0x0004);
         Gl.glNormal3f(0, 1, 0);
-        foreach (Drop d in stains) Disc(d.At, d.Size, d.Speed.Z > 0.5f);
-        foreach (Drop d in flying) { Disc(d.At, d.Size, true); Disc(d.At, d.Size, false); }
+        foreach (Drop d in stains)
+        {
+            float age = time - d.Born, seed = d.At.X * 13.1f + d.At.Z * 7.7f + d.At.Y;
+            float dry = Math.Min(1, age / 25); // fresh is bright, old turns brown and dark
+            Gl.glColor3f(0.4f - 0.2f * dry, 0.006f + 0.012f * dry, 0.006f);
+            bool wall = d.Speed.Z > 0.5f;
+            Splat(d.At, d.Size, wall, seed, 10);
+            if (wall && d.Size > 0.012f) // heavy drops run down the wall
+            {
+                float run = Math.Min(d.Size * 9, age * d.Size * 2.2f), w = d.Size * 0.22f;
+                Vector3 top = d.At + new Vector3(0, 0, 0.0005f), end = top - Vector3.UnitY * Math.Min(run, top.Y);
+                Gl.glVertex3f(top.X - w, top.Y, top.Z); Gl.glVertex3f(end.X - w * 0.5f, end.Y, end.Z); Gl.glVertex3f(top.X + w, top.Y, top.Z);
+                Gl.glVertex3f(top.X + w, top.Y, top.Z); Gl.glVertex3f(end.X - w * 0.5f, end.Y, end.Z); Gl.glVertex3f(end.X + w * 0.5f, end.Y, end.Z);
+                Disc(end, w * 1.5f, true);
+            }
+        }
         if (pool > 0)
         {
-            Disc(poolAt, pool, false);
-            for (int i = 0; i < 6; i++)
-                Disc(poolAt + new Vector3(MathF.Cos(i * 2.3f), 0.0003f * i, MathF.Sin(i * 2.3f)) * pool * 0.8f, pool * (0.25f + i % 3 * 0.1f), false);
+            Gl.glColor3f(0.24f, 0.004f, 0.006f);
+            for (int i = 0; i < 7; i++)
+                Splat(poolAt + new Vector3(MathF.Cos(i * 2.3f), 0.0004f * i, MathF.Sin(i * 2.3f)) * pool * (i == 0 ? 0 : 0.7f),
+                    pool * (i == 0 ? 0.9f : 0.22f + i % 3 * 0.12f), false, 0.013f * i, 14);
         }
-        Gl.glColor3f(0.45f, 0.08f, 0.07f);
-        foreach (Drop d in pieces) { Disc(d.At + Vector3.UnitY * 0.004f, d.Size, false); Disc(d.At, d.Size * 0.8f, true); }
-        foreach (Drop d in flying) if (d.Chunk) { Disc(d.At, d.Size * 1.3f, true); Disc(d.At, d.Size, false); }
+        // drops in the air are stretched along the way they fly
+        Gl.glColor3f(0.42f, 0.008f, 0.008f);
+        foreach (Drop d in flying)
+        {
+            if (d.Chunk) continue;
+            Vector3 tail = d.At - d.Speed * 0.014f, side = Vector3.Cross(d.Speed, Vector3.UnitZ);
+            if (side.LengthSquared() < 1e-6f) side = Vector3.UnitX;
+            side = Vector3.Normalize(side) * d.Size * 0.6f;
+            Gl.glVertex3f(d.At.X + side.X, d.At.Y + side.Y, d.At.Z + side.Z);
+            Gl.glVertex3f(d.At.X - side.X, d.At.Y - side.Y, d.At.Z - side.Z);
+            Gl.glVertex3f(tail.X, tail.Y, tail.Z);
+            Disc(d.At, d.Size * 0.55f, true);
+        }
+        foreach (var list in new[] { flying, pieces })
+            foreach (Drop d in list)
+            {
+                if (!d.Chunk) continue;
+                bool still = list == pieces;
+                if (d.Bone) Gl.glColor3f(0.72f, 0.62f, 0.5f);
+                else { float shade = MathF.Abs(MathF.Sin(d.Size * 4000)); Gl.glColor3f(0.24f + 0.28f * shade, 0.02f + 0.08f * shade, 0.03f + 0.06f * shade); }
+                Lump(still ? d.At + Vector3.UnitY * d.Size * 0.5f : d.At, d.Size, still ? d.Size * 900 : time * 14 + d.Size * 900);
+                if (still) { Gl.glColor3f(0.27f, 0.004f, 0.005f); Gl.glNormal3f(0, 1, 0); Splat(d.At, d.Size * 2, false, d.At.X * 31, 9); }
+            }
         Gl.glEnd();
+        if (puff > 0) // a red mist where the bullet came out
+        {
+            float grown = 1 - puff / 0.45f;
+            Gl.glEnable(0x0BE2); Gl.glBlendFunc(0x0302, 0x0303); Gl.glDepthMask(0);
+            Gl.glColor4f(0.3f, 0.01f, 0.01f, 0.3f * (1 - grown));
+            Gl.glBegin(0x0004);
+            for (int i = 0; i < 14; i++)
+                Disc(puffAt + new Vector3(MathF.Sin(i * 4.1f), MathF.Sin(i * 2.7f + 1), MathF.Sin(i * 1.9f + 2)) * (0.03f + grown * 0.13f), 0.025f + grown * 0.06f, true);
+            Gl.glEnd();
+            Gl.glDepthMask(1); Gl.glDisable(0x0BE2);
+        }
     }
 }

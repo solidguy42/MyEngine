@@ -17,7 +17,7 @@ partial class Rulet
     Vector3 longBore, forend, triggerPin;
     float rack, rackTime = -1;   // forend pulled back 0..1, and the clock of one stroke
     bool ejected;
-    class Shell { public Vector3 At, Speed; public float Turn, Age; }
+    class Shell { public Vector3 At, Speed; public float Turn, Age; public bool Brass; }
     List<Shell> shells = new List<Shell>();
 
     string GunName { get { return shotgun ? "shotgun" : "revolver"; } }
@@ -73,7 +73,7 @@ partial class Rulet
     }
 
     // one stroke of the pump: a short wait for the kick, back, forward
-    void Rack() { if (rackTime < 0) { rackTime = 0; ejected = false; } }
+    void Rack(bool shellOut) { if (rackTime < 0) { rackTime = 0; ejected = !shellOut; } }
 
     void StepPump(float dt)
     {
@@ -93,7 +93,7 @@ partial class Rulet
                     Speed = Vector3.TransformNormal(new Vector3(1.1f, 0.7f, 0.25f), rot) });
                 if (shells.Count > 30) shells.RemoveAt(0);
             }
-            if (p >= 1) rackTime = spinVel > 3 ? 0 : -1; // shuffling keeps pumping
+            if (p >= 1) rackTime = -1;
         }
         if (!shotgun) rack = 0;
         foreach (Shell s in shells)
@@ -118,8 +118,12 @@ partial class Rulet
             Gl.glPushMatrix();
             Gl.glTranslatef(s.At.X, s.At.Y, s.At.Z);
             Gl.glRotatef(s.Turn, 0, 1, 0);
-            Box(0, 0, 0, 0.022f, 0.022f, 0.045f, 0.6f, 0.07f, 0.05f);
-            Box(0, 0, 0.028f, 0.024f, 0.024f, 0.012f, 0.78f, 0.58f, 0.2f);
+            if (s.Brass) Box(0, 0, 0, 0.012f, 0.012f, 0.032f, 0.78f, 0.58f, 0.2f); // a revolver case
+            else
+            {
+                Box(0, 0, 0, 0.022f, 0.022f, 0.045f, 0.6f, 0.07f, 0.05f);
+                Box(0, 0, 0.028f, 0.024f, 0.024f, 0.012f, 0.78f, 0.58f, 0.2f);
+            }
             Gl.glPopMatrix();
         }
     }
@@ -207,7 +211,7 @@ partial class Rulet
             {
                 Vector3 hit = from + hitWay * best;
                 if (deadly) Kill(hitWay, hit, hit.Y > 1.15f);
-                else { blood.Burst(hit, hitWay, false); RuletSound.Play("splat"); line.Say("Flesh wound. The bot is still breathing.", 3); }
+                else { bot.Wound(hit, 0.08f); blood.Burst(hit, hitWay, false); RuletSound.Play("splat"); line.Say("Flesh wound. The bot is still breathing.", 3); }
             }
         }
         TrimHoles();
