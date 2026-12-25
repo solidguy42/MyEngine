@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -7,32 +8,40 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
-// Two players anywhere, joined by a room code. A free public MQTT server passes the messages on.
+// Up to eight players anywhere, joined by a room code. A free public MQTT server passes the messages on.
 // Everything is locked (AES) with a key made from the code, so the server cannot read or hear it.
+// One shared topic: everybody hears everybody. The one who opened the room is the referee.
 class Online
 {
     public static string[] Servers = { "broker.hivemq.com", "broker.emqx.io", "test.mosquitto.org" };
     public static int Port = 1883;
+    public const int MaxPlayers = 8;
     const string Letters = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    const byte Hello = 200, Welcome = 201, Bye = 202;
+    const byte Hello = 200, Welcome = 201, Bye = 202, Ping = 203, Full = 204;
+    public const byte Joined = 210, Left = 211; // host only, made here for the game
+    const byte Pose = 1, Talk = 7; // these may be dropped when the line is slow
 
     public volatile bool Connected, Failed, Ready;
     public string Error = "", Code = "";
     public readonly bool Host;
-    public readonly ConcurrentQueue<(byte type, byte[] data)> Inbox = new ConcurrentQueue<(byte, byte[])>();
-    readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>(200);
+    public readonly ConcurrentQueue<(uint from, byte type, byte[] data)> Inbox = new ConcurrentQueue<(uint, byte, byte[])>();
+    readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>(300);
+    // host only: who is in the room, and when each one was last heard
+    readonly ConcurrentDictionary<uint, DateTime> guests = new ConcurrentDictionary<uint, DateTime>();
     TcpClient client;
     Stream stream;
     AesGcm aes;
-    string mine, theirs;
-    readonly uint me = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-    uint friend;
-    DateTime heard = DateTime.UtcNow;
+    readonly object cipher = new object(); // AesGcm must not be used by two threads at once
+    string topic;
+    public readonly uint Me = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+    public uint HostId { get; private set; }
+    DateTime heard = DateTime.UtcNow; // guest only: the host
     volatile bool closed;
 
     public Online(string code) // null = open a room
     {
         Host = code == null;
+        if (Host) HostId = Me;
         new Thread(() => Work(code)) { IsBackground = true }.Start();
     }
 
@@ -62,15 +71,14 @@ class Online
             {
                 byte[] k = slow.GetBytes(44);
                 aes = new AesGcm(k.AsSpan(0, 32), 16);
-                string room = "myengine/rulet/" + Convert.ToHexString(k, 32, 12);
-                mine = room + (Host ? "/h" : "/g");
-                theirs = room + (Host ? "/g" : "/h");
+                topic = "myengine/rulet2/" + Convert.ToHexString(k, 32, 12);
             }
             var sub = new MemoryStream();
-            sub.WriteByte(0); sub.WriteByte(1); Text(sub, theirs); sub.WriteByte(0);
+            sub.WriteByte(0); sub.WriteByte(1); Text(sub, topic); sub.WriteByte(0);
             Packet(0x82, sub.ToArray());
             if (Read().kind != 9) throw new Exception("The server refused the room");
             Code = code; Ready = true;
+            if (Host) Connected = true; // the host is in its own room at once
             client.ReceiveTimeout = 0;
             new Thread(Writer) { IsBackground = true }.Start();
             while (!closed)
@@ -93,7 +101,7 @@ class Online
         stream = client.GetStream();
         var c = new MemoryStream();
         Text(c, "MQTT"); c.WriteByte(4); c.WriteByte(2); c.WriteByte(0); c.WriteByte(30);
-        Text(c, "rr" + me.ToString("x8") + RandomNumberGenerator.GetInt32(100000));
+        Text(c, "rr" + Me.ToString("x8") + RandomNumberGenerator.GetInt32(100000));
         Packet(0x10, c.ToArray());
         var (kind, body) = Read();
         if (kind != 2 || body.Length < 2 || body[1] != 0) throw new Exception("The server said no");
@@ -141,42 +149,67 @@ class Online
         int at = 2 + (body[0] << 8 | body[1]), length = body.Length - at - 28;
         if (length < 5) return;
         var plain = new byte[length];
-        try { aes.Decrypt(body.AsSpan(at, 12), body.AsSpan(at + 12, length), body.AsSpan(at + 12 + length, 16), plain); }
+        try { lock (cipher) aes.Decrypt(body.AsSpan(at, 12), body.AsSpan(at + 12, length), body.AsSpan(at + 12 + length, 16), plain); }
         catch (CryptographicException) { return; } // not from someone who has the code
         uint from = BitConverter.ToUInt32(plain, 0);
         byte type = plain[4];
-        if (Host && type == Hello)
+        if (from == Me) return; // the server sends our own messages back
+        if (Host)
         {
-            if (friend == 0) friend = from;
-            if (friend != from) return; // the room is full
-            heard = DateTime.UtcNow; Connected = true;
-            Send(Welcome, w => w.Write(from));
-            return;
+            if (type == Hello)
+            {
+                if (!guests.ContainsKey(from))
+                {
+                    if (guests.Count >= MaxPlayers - 1) { Send(Full, w => w.Write(from)); return; }
+                    guests[from] = DateTime.UtcNow;
+                    Inbox.Enqueue((from, Joined, new byte[0]));
+                }
+                guests[from] = DateTime.UtcNow;
+                Send(Welcome, w => w.Write(from));
+                return;
+            }
+            if (!guests.ContainsKey(from)) return;
+            guests[from] = DateTime.UtcNow;
+            if (type == Bye) { Drop(from); return; }
         }
-        if (!Host && type == Welcome)
+        else
         {
-            if (plain.Length >= 9 && BitConverter.ToUInt32(plain, 5) == me) { friend = from; heard = DateTime.UtcNow; Connected = true; }
-            return;
+            bool forMe = (type == Welcome || type == Full) && plain.Length >= 9 && BitConverter.ToUInt32(plain, 5) == Me;
+            if (!Connected)
+            {
+                if (forMe && type == Welcome) { HostId = from; heard = DateTime.UtcNow; Connected = true; }
+                if (forMe && type == Full) { closed = true; Error = "The room is full"; Failed = true; client.Close(); }
+                return;
+            }
+            if (from == HostId)
+            {
+                heard = DateTime.UtcNow;
+                if (type == Bye) { closed = true; Error = "The host closed the room"; Failed = true; Connected = false; client.Close(); return; }
+            }
         }
-        if (from != friend) return;
-        heard = DateTime.UtcNow;
-        if (type == Bye) { closed = true; Error = "Your friend left"; Failed = true; Connected = false; return; }
-        if (Inbox.Count < 500) Inbox.Enqueue((type, plain.AsSpan(5).ToArray()));
+        if (type >= Hello) return; // room business, not for the game
+        if ((type == Pose || type == Talk) && Inbox.Count > 600) return;
+        Inbox.Enqueue((from, type, plain.AsSpan(5).ToArray()));
+    }
+
+    void Drop(uint who)
+    {
+        if (guests.TryRemove(who, out _)) Inbox.Enqueue((who, Left, new byte[0]));
     }
 
     byte[] Lock(byte type, Action<BinaryWriter> write)
     {
         var m = new MemoryStream();
         var w = new BinaryWriter(m);
-        w.Write(me); w.Write(type);
+        w.Write(Me); w.Write(type);
         write(w);
-        byte[] plain = m.ToArray(), topic = Encoding.UTF8.GetBytes(mine);
-        var body = new byte[2 + topic.Length + 12 + plain.Length + 16];
-        body[1] = (byte)topic.Length;
-        topic.CopyTo(body, 2);
-        int at = 2 + topic.Length;
+        byte[] plain = m.ToArray(), name = Encoding.UTF8.GetBytes(topic);
+        var body = new byte[2 + name.Length + 12 + plain.Length + 16];
+        body[1] = (byte)name.Length;
+        name.CopyTo(body, 2);
+        int at = 2 + name.Length;
         RandomNumberGenerator.Fill(body.AsSpan(at, 12));
-        lock (outbox) aes.Encrypt(body.AsSpan(at, 12), plain, body.AsSpan(at + 12, plain.Length), body.AsSpan(at + 12 + plain.Length, 16));
+        lock (cipher) aes.Encrypt(body.AsSpan(at, 12), plain, body.AsSpan(at + 12, plain.Length), body.AsSpan(at + 12 + plain.Length, 16));
         return body;
     }
 
@@ -184,7 +217,7 @@ class Online
     public void Send(byte type, Action<BinaryWriter> write)
     {
         if (!Ready || closed) return;
-        bool small = type == 1 || type == 7; // movement and voice can be skipped
+        bool small = type == Pose || type == Talk; // movement and voice can be skipped
         if (small && outbox.Count > 30) return;
         outbox.TryAdd(Lock(type, write));
     }
@@ -194,6 +227,7 @@ class Online
         var began = DateTime.UtcNow;
         var ping = began;
         var hello = DateTime.MinValue;
+        var alive = DateTime.MinValue;
         try
         {
             while (!closed)
@@ -203,7 +237,11 @@ class Online
                 if (!Host && !Connected && (now - hello).TotalSeconds > 1) { hello = now; Packet(0x30, Lock(Hello, w => { })); }
                 if ((now - ping).TotalSeconds > 10) { ping = now; Packet(0xC0, new byte[0]); }
                 if (!Host && !Connected && (now - began).TotalSeconds > 15) throw new Exception("Room not found");
-                if (Connected && (now - heard).TotalSeconds > 15) throw new Exception("Your friend stopped answering");
+                if (!Host && Connected && (now - heard).TotalSeconds > 15) throw new Exception("The host stopped answering");
+                if (Connected && (now - alive).TotalSeconds > 2) { alive = now; Packet(0x30, Lock(Ping, w => { })); }
+                if (Host)
+                    foreach (var g in guests)
+                        if ((now - g.Value).TotalSeconds > 15) Drop(g.Key);
             }
         }
         catch (Exception e) { if (!closed) Error = e.Message; Failed = true; Connected = false; closed = true; client.Close(); }

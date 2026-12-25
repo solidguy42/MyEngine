@@ -87,20 +87,30 @@ static class RuletSound
     static bool started;
 
     public static volatile float Muffle, Echo = 0.2f; // 0..1
-    public static volatile float VoiceLeft = 1, VoiceRight = 1;
-    static Queue<float> talk = new Queue<float>();
-    static bool talkRunning;
+    // one line of sound for each player, so two talking at once do not get chopped together
+    class Speaker { public Queue<float> Talk = new Queue<float>(); public bool Running; public float Left = 1, Right = 1; }
+    static Dictionary<uint, Speaker> speakers = new Dictionary<uint, Speaker>(); // locked by itself
 
-    // a piece of the friend's voice, 16000 samples a second
-    public static void Hear(short[] sound)
+    // a piece of somebody's voice, 16000 samples a second
+    public static void Hear(uint who, short[] sound)
     {
         Start();
-        lock (talk)
+        lock (speakers)
         {
-            foreach (short v in sound) talk.Enqueue(v / 32768f);
-            while (talk.Count > 6400) talk.Dequeue(); // never fall far behind
+            if (!speakers.TryGetValue(who, out var s)) speakers[who] = s = new Speaker();
+            foreach (short v in sound) s.Talk.Enqueue(v / 32768f);
+            while (s.Talk.Count > 6400) s.Talk.Dequeue(); // never fall far behind
         }
     }
+
+    // how loud that voice is in each ear
+    public static void Aim(uint who, float left, float right)
+    {
+        lock (speakers) if (speakers.TryGetValue(who, out var s)) { s.Left = left; s.Right = right; }
+    }
+
+    public static void Forget(uint who) { lock (speakers) speakers.Remove(who); }
+    public static void Forget() { lock (speakers) speakers.Clear(); }
 
     public static void Play(string name, float loud = 1) { Add(name, loud, false); }
 
@@ -193,7 +203,7 @@ static class RuletSound
         }
         var output = new short[Block * 2];
         double talkAt = 0;
-        float said = 0;
+        float said = 0, saidLeft = 0, saidRight = 0;
         var mix = new float[Block];
         // the room echo: four repeating delays, then two that smear them
         var comb = new[] { new float[1557], new float[1617], new float[1873], new float[2011] };
@@ -229,11 +239,17 @@ static class RuletSound
                     if (talkAt >= 1)
                     {
                         talkAt -= 1;
-                        lock (talk)
+                        lock (speakers)
                         {
-                            if (talk.Count > 1280) talkRunning = true;
-                            if (talk.Count == 0) talkRunning = false;
-                            said = talkRunning ? talk.Dequeue() : 0;
+                            said = saidLeft = saidRight = 0;
+                            foreach (Speaker p in speakers.Values)
+                            {
+                                if (p.Talk.Count > 1280) p.Running = true;
+                                if (p.Talk.Count == 0) p.Running = false;
+                                if (!p.Running) continue;
+                                float one = p.Talk.Dequeue();
+                                said += one; saidLeft += one * p.Left; saidRight += one * p.Right;
+                            }
                         }
                     }
                     float dry = mix[n] * 0.8f + said * 0.12f, wet = 0;
@@ -259,8 +275,8 @@ static class RuletSound
                     low1 += (sound - low1) * k;
                     low2 += (low1 - low2) * k;
                     float all = low2 * volume;
-                    output[n * 2] = (short)(Math.Clamp(all + said * VoiceLeft, -1, 1) * 32000);
-                    output[n * 2 + 1] = (short)(Math.Clamp(all + said * VoiceRight, -1, 1) * 32000);
+                    output[n * 2] = (short)(Math.Clamp(all + saidLeft, -1, 1) * 32000);
+                    output[n * 2 + 1] = (short)(Math.Clamp(all + saidRight, -1, 1) * 32000);
                 }
                 Marshal.Copy(output, 0, Marshal.ReadIntPtr(headers[h]), Block * 2);
                 waveOutWrite(device, headers[h], size);

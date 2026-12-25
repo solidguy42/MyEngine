@@ -190,7 +190,7 @@ partial class Rulet : EngineView
         float speed = Options.Mouse / 10f;
         float dx = (Cursor.Position.X - middle.X) * speed, dy = (Cursor.Position.Y - middle.Y) * speed;
         Cursor.Position = middle;
-        if (!locked || dead) { locked = true; return; }
+        if (!locked || dead && !Net) { locked = true; return; } // the dead still watch the others
         Arm h = Act;
         if (Held(1)) { h.Roll = Math.Clamp(h.Roll + dx * 0.006f, -2f, 2f); h.Bend = Math.Clamp(h.Bend - dy * 0.006f, -1f, 1f); }
         else if (Held(0))
@@ -212,7 +212,9 @@ partial class Rulet : EngineView
     {
         range = training; reloading = false;
         shotgun = (Net ? netGun : Options.Gun) == 1;
-        bot.Long = shotgun; rack = 0; rackTime = -1; shells.Clear(); foeDead = foeHolds = waiting = false;
+        foreach (Peer p in peers.Values) p.Has = p.Holds = false;
+        lastDead = 0;
+        bot.Long = shotgun; rack = 0; rackTime = -1; shells.Clear(); waiting = false;
         dead = held = played = spun = false; slump = 0; penalty = botPenalty = known = turns = ticked = 0; leaving = -1;
         cylinder = spinVel = pull = recoil = 0;
         bullet = random.Next(6); Eye = Seat; useLeft = false; gunHand = right; pitch = training ? -0.15f : -0.45f; yaw = 0;
@@ -231,7 +233,7 @@ partial class Rulet : EngineView
         }
     }
 
-    bool Over { get { return dead || bot.Dead || foeDead; } }
+    bool Over { get { return Net ? RoundOver : dead || bot.Dead; } }
 
     static readonly Vector3 Bore = new Vector3(0, 0.0877f, -0.253f); // centre of the barrel tip, from the grip
 
@@ -399,7 +401,7 @@ partial class Rulet : EngineView
                 h.Curl[i] += Math.Clamp((playing && !dead && !reloading && Held(3 + i) ? 1 : 0) - h.Curl[i], -seconds * 6, seconds * 6);
         if (wheel != 0) { h.Reach.Z = Math.Clamp(h.Reach.Z - wheel / 2400f, -0.6f, -0.2f); wheel = 0; }
 
-        bool myTurn = !Over && (range || (Net ? myTurn_ && !foeHolds : !bot.Busy && !played && botPenalty == 0));
+        bool myTurn = !Over && !dead && (range || (Net ? myTurn_ && me.Seated && Holder == null : !bot.Busy && !played && botPenalty == 0));
         int closed = 0;
         for (int i = 0; i < 3; i++) if (h.Curl[i] > 0.6f) closed++;
         Vector3 palm = h.Wrist + Vector3.TransformNormal(GripOffset, h.HandRot);
@@ -436,7 +438,7 @@ partial class Rulet : EngineView
 
         pull = held ? Math.Clamp((gunHand.Curl[3] - 0.15f) / 0.8f, 0, 1) : 0;
         bool trigger = pull > 0.95f;
-        if (trigger && !triggerWas && held && spinVel == 0 && rackTime < 0 && leaving < 0 && !played && !reloading && !dead && (!Net || myTurn_ && !foeDead)) { if (Net) NetTrigger(); else Shoot(); }
+        if (trigger && !triggerWas && held && spinVel == 0 && rackTime < 0 && leaving < 0 && !played && !reloading && !dead && (!Net || myTurn_ && me.Seated && !RoundOver)) { if (Net) NetTrigger(); else Shoot(); }
         triggerWas = trigger;
         if (leaving >= 0 && (leaving -= seconds) < 0) held = false;
         flash = Math.Max(0, flash - seconds); tracer -= seconds; recoil *= MathF.Exp(-9 * seconds);
@@ -447,19 +449,20 @@ partial class Rulet : EngineView
         if (Net && leaving >= 0) spun = false;
         if (!Net && !range && !Over && !bot.Busy && !held && (played || botPenalty > 0)) { played = false; spun = false; BotTurn(); }
         if (!Net && bot.Update(seconds)) BotShoots();
-        if (Net && foeHolds && !held) { gunAt = foeGunAt; gunVel = Vector3.Zero; }
+        Peer holder = Holder;
+        if (holder != null && !held) { gunAt = Where(holder, holder.GunAt); gunVel = Vector3.Zero; }
         else if (!Net && bot.Holds) { gunAt = bot.GunAt(GripOffset); gunVel = Vector3.Zero; }
 
         // the gun slides to whoever has the turn
-        loose = held || (Net ? foeHolds : bot.Holds) || Over ? 0 : loose + seconds;
+        loose = held || (Net ? holder != null : bot.Holds) || Over ? 0 : loose + seconds;
         if (loose > (range ? 4 : 0.6f) && (!range || Vector3.Distance(gunAt, MySpot) > 0.3f || gunAt.Y < 0.7f))
         {
-            gunAt = Vector3.Lerp(gunAt, Net ? (myTurn_ ? MySpot : Across(MySpot)) : bot.Busy || botPenalty > 0 ? BotSpot : MySpot, Math.Min(1, seconds * 7));
+            gunAt = Vector3.Lerp(gunAt, Net ? TurnSpot : bot.Busy || botPenalty > 0 ? BotSpot : MySpot, Math.Min(1, seconds * 7));
             gunVel = Vector3.Zero;
         }
 
         if (dead) slump = Math.Min(1, slump + seconds * 1.5f);
-        if (foeDead) blood.Follow(foeHead, seconds);
+        if (Net && peers.TryGetValue(lastDead, out var fallen)) blood.Follow(Where(fallen, fallen.Head), seconds);
         if (bot.Dead)
         {
             blood.Follow(bot.Head, seconds);
@@ -472,7 +475,7 @@ partial class Rulet : EngineView
         // how far away is the thing in the middle of the screen
         Vector3 ahead = Vector3.TransformNormal(-Vector3.UnitZ, Camera(1));
         float near = range ? 6 : Obstacle(Eye, ahead, out _);
-        if (Net && HitsFoe(Eye, ahead, out float onFoe)) near = Math.Min(near, onFoe);
+        if (Net && HitsPeer(Eye, ahead, 0, out _, out float onFoe)) near = Math.Min(near, onFoe);
         if (!Net && !range && bot.Ray(Eye, ahead, out float onBot, out _)) near = Math.Min(near, onBot);
         // eased, so the gun does not jump when the middle of the screen passes an edge
         sight += (Math.Max(0.7f, near) - sight) * (1 - MathF.Exp(-10 * seconds));
@@ -534,8 +537,11 @@ partial class Rulet : EngineView
     void Hints(bool myTurn)
     {
         string grab = "Hold [" + Options.Name(3) + " " + Options.Name(4) + " " + Options.Name(5) + "]";
-        if (dead) line.Say("YOU DIED.   Click to play again.");
-        else if (bot.Dead || foeDead) line.Say("YOU WIN.   Click to play again.");
+        if (RoundOver) line.Say((Winner == me ? "YOU WIN." : (Winner == null ? "Nobody" : Names[Winner.Slot]) + " WINS.") + "   Click to play again.");
+        else if (Spectating) line.Say("Watching. You join the next round.");
+        else if (Net && dead) line.Say("YOU DIED.   Watching the rest...");
+        else if (dead) line.Say("YOU DIED.   Click to play again.");
+        else if (!Net && bot.Dead) line.Say("YOU WIN.   Click to play again.");
         else if (range)
         {
             if (reloading && ByHand) line.Say("Drag " + (shotgun ? "a shell" : "a bullet") + " from the table into the gun. Right click takes one out. [" + Options.Name(10) + "] done");
@@ -543,7 +549,7 @@ partial class Rulet : EngineView
             else if (!held) line.Say("Bring your hand right to the " + GunName + ", then " + grab + ".   [Shift + WASD] walk");
             else line.Say("[" + Options.Name(6) + "] fire   [" + Options.Name(10) + "] reload" + (shotgun ? "" : "   [" + Options.Name(8) + "] spin"));
         }
-        else if (!myTurn) line.Say(Net ? "Your friend's turn..." : "The bot's turn...");
+        else if (!myTurn) line.Say(Net ? NameOf(turnId) + "'s turn..." : "The bot's turn...");
         else if (!held) line.Say((penalty > 0 ? "PENALTY. " : "YOUR TURN. ") + grab + " on the " + GunName + ".");
         else if (penalty > 0) line.Say("PENALTY x" + penalty + ": hold [" + Options.Name(2) + "] (chin), then [" + Options.Name(6) + "].");
         else if (aim) line.Say("[" + Options.Name(6) + "] pull the trigger.");
@@ -606,16 +612,21 @@ partial class Rulet : EngineView
             else if (holds)
             {
                 // the barrel points at what is in the middle of the screen; the wrist can still twist it
-                Vector3 look = Eye + Vector3.TransformNormal(-Vector3.UnitZ, eyes) * sight;
-                Vector3 way = Vector3.Normalize(look - Muzzle(HeldRot));
+                // worked out from the grip, not from where the muzzle is now: that fed back into itself
+                // and made the arms shake when looking at something near
+                Vector3 ahead = Vector3.TransformNormal(-Vector3.UnitZ, eyes), bore = shotgun ? longBore : Bore;
+                float depth = Math.Max(sight, Vector3.Dot(gunAt - Eye, ahead) - bore.Z + 0.25f); // never short of the muzzle
+                Vector3 look = Eye + ahead * depth, way = Vector3.Normalize(look - gunAt);
+                for (int i = 0; i < 3; i++) way = Vector3.Normalize(look - gunAt - Vector3.TransformNormal(bore, Look(way)));
                 want = Matrix4x4.CreateRotationZ(-x * MathF.PI / 2 + a.Roll) * Matrix4x4.CreateRotationX(a.Bend + recoil) * Look(way);
             }
             else
                 want = Matrix4x4.CreateRotationZ(x * -MathF.PI / 2 + a.Roll) * Matrix4x4.CreateRotationX(a.Bend)
                     * Matrix4x4.CreateRotationX(pitch + 0.27f) * turnY;
             if (!dead)
-                a.HandRot = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(
-                    Quaternion.CreateFromRotationMatrix(a.HandRot), Quaternion.CreateFromRotationMatrix(want), 1 - MathF.Exp(-15 * dt)));
+                // Normalize: without it the matrix slowly stops being a pure turn and the hand trembles
+                a.HandRot = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(Quaternion.Slerp(
+                    Quaternion.CreateFromRotationMatrix(a.HandRot), Quaternion.CreateFromRotationMatrix(want), 1 - MathF.Exp(-15 * dt))));
 
             // a long gun is held closer to the body, so the other hand can reach the forend
             Vector3 reach = shotgun && holds ? a.Reach + new Vector3(-x * 0.07f, -0.01f, 0.19f) : a.Reach;
@@ -635,7 +646,7 @@ partial class Rulet : EngineView
                 target = muzzle - Vector3.TransformNormal(shotgun ? longBore : Bore, chin) - grip;
             }
             // only when the hand is already right by the gun and closing does it settle onto the grip
-            else if (!holds && a == Act && !bot.Busy && !foeHolds && a.Curl[0] + a.Curl[1] + a.Curl[2] > 0.6f
+            else if (!holds && a == Act && !bot.Busy && Holder == null && a.Curl[0] + a.Curl[1] + a.Curl[2] > 0.6f
                 && Vector3.Distance(target + grip, gunAt) < 0.2f)
                 target = gunAt - grip;
             // holding a long gun, the free side's shoulder comes forward
@@ -661,9 +672,17 @@ partial class Rulet : EngineView
         }
     }
 
+    // the table top: the old rectangle (TableR = 0) or the big round one
+    public static float TableR, TableZ = -0.08f;
+    public static bool OverTable(float x, float z)
+    {
+        if (TableR > 0) return x * x + (z - TableZ) * (z - TableZ) < TableR * TableR;
+        return x > -0.8f && x < 0.8f && z > -0.64f && z < 0.48f;
+    }
+
     public static Vector3 OnTable(Vector3 p, float height)
     {
-        if (p.X > -0.8f && p.X < 0.8f && p.Z > -0.64f && p.Z < 0.48f && p.Y < height) p.Y = height;
+        if (OverTable(p.X, p.Z) && p.Y < height) p.Y = height;
         return p;
     }
 

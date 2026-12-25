@@ -15,7 +15,7 @@ partial class Rulet
     List<(Vector3 at, bool flat)> holes = new List<(Vector3, bool)>();
     List<(float x, float y, float r, float born)> splats = new List<(float, float, float, float)>();
     uint wood, stone, roomList;
-    (bool, int) roomKey = (false, -1);
+    (bool, int, float) roomKey = (false, -1, 0);
 
     class Target { public Vector3 At; public float Radius, Fall, Down, Swing; }
     List<Target> targets = new List<Target>();
@@ -85,7 +85,7 @@ partial class Rulet
         {
             float d = (0.75f - from.Y) / way.Y;
             Vector3 p = from + way * d;
-            if (d < far && p.X > -0.8f && p.X < 0.8f && p.Z > -0.64f && p.Z < 0.48f) { far = d; table = true; }
+            if (d < far && OverTable(p.X, p.Z)) { far = d; table = true; }
         }
         return far;
     }
@@ -129,9 +129,9 @@ partial class Rulet
 
     void Room()
     {
-        if (roomKey != (range, Options.Quality))
+        if (roomKey != (range, Options.Quality, TableR))
         {
-            roomKey = (range, Options.Quality);
+            roomKey = (range, Options.Quality, TableR);
             if (roomList == 0) roomList = Gl.glGenLists(1);
             float step = new[] { 0.5f, 0.25f, 0.14f }[Options.Quality], far = range ? -10 : -2;
             Gl.glNewList(roomList, 0x1300);
@@ -147,19 +147,23 @@ partial class Rulet
             Gl.glBindTexture(0x0DE1, wood);
             Gl.glColor3f(0.4f, 0.32f, 0.27f);
             Surface(new Vector3(-2.6f, 0, 2), new Vector3(5.2f, 0, 0), new Vector3(0, 0, far - 2), step, 1.4f);
-            Gl.glColor3f(0.85f, 0.68f, 0.52f);
-            Surface(new Vector3(-0.8f, 0.75f, 0.48f), new Vector3(1.6f, 0, 0), new Vector3(0, 0, -1.12f), step * 0.5f, 0.9f);
-            Gl.glColor3f(0.55f, 0.42f, 0.32f);
-            Surface(new Vector3(-0.8f, 0.69f, 0.48f), new Vector3(1.6f, 0, 0), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
-            Surface(new Vector3(0.8f, 0.69f, -0.64f), new Vector3(-1.6f, 0, 0), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
-            Surface(new Vector3(0.8f, 0.69f, 0.48f), new Vector3(0, 0, -1.12f), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
-            Surface(new Vector3(-0.8f, 0.69f, -0.64f), new Vector3(0, 0, 1.12f), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
-            Gl.glBindTexture(0x0DE1, 0);
-            Gl.glDisable(0x0DE1);
-            foreach (float x in new[] { -0.72f, 0.72f })
-                foreach (float z in new[] { -0.56f, 0.4f })
-                    Box(x, 0.35f, z, 0.09f, 0.7f, 0.09f, 0.2f, 0.12f, 0.07f);
-            if (!range)
+            if (TableR > 0) RoundTable();
+            else
+            {
+                Gl.glColor3f(0.85f, 0.68f, 0.52f);
+                Surface(new Vector3(-0.8f, 0.75f, 0.48f), new Vector3(1.6f, 0, 0), new Vector3(0, 0, -1.12f), step * 0.5f, 0.9f);
+                Gl.glColor3f(0.55f, 0.42f, 0.32f);
+                Surface(new Vector3(-0.8f, 0.69f, 0.48f), new Vector3(1.6f, 0, 0), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
+                Surface(new Vector3(0.8f, 0.69f, -0.64f), new Vector3(-1.6f, 0, 0), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
+                Surface(new Vector3(0.8f, 0.69f, 0.48f), new Vector3(0, 0, -1.12f), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
+                Surface(new Vector3(-0.8f, 0.69f, -0.64f), new Vector3(0, 0, 1.12f), new Vector3(0, 0.06f, 0), 0.2f, 0.4f);
+                Gl.glBindTexture(0x0DE1, 0);
+                Gl.glDisable(0x0DE1);
+                foreach (float x in new[] { -0.72f, 0.72f })
+                    foreach (float z in new[] { -0.56f, 0.4f })
+                        Box(x, 0.35f, z, 0.09f, 0.7f, 0.09f, 0.2f, 0.12f, 0.07f);
+            }
+            if (!range && TableR == 0) // round table: each player brings a chair
             {
                 Box(0, 0.4f, -0.93f, 0.46f, 0.06f, 0.4f, 0.16f, 0.1f, 0.06f); // bot's chair
                 Box(0, 1.03f, -1.13f, 0.46f, 0.12f, 0.05f, 0.16f, 0.1f, 0.06f);
@@ -173,6 +177,37 @@ partial class Rulet
             Gl.glEndList();
         }
         Gl.glCallList(roomList);
+    }
+
+    // drawn in rings of small pieces, so the lamp can light it smoothly
+    void RoundTable()
+    {
+        const int sides = 48, rings = 8;
+        Vector3 At(int i, float r, float y) { float a = i * MathF.Tau / sides; return new Vector3(MathF.Cos(a) * r, y, TableZ + MathF.Sin(a) * r); }
+        void Point(Vector3 p) { Gl.glTexCoord2f(p.X / 0.9f, p.Z / 0.9f); Gl.glVertex3f(p.X, p.Y, p.Z); }
+        Gl.glColor3f(0.85f, 0.68f, 0.52f);
+        Gl.glBegin(0x0007);
+        Gl.glNormal3f(0, 1, 0);
+        for (int j = 0; j < rings; j++)
+            for (int i = 0; i < sides; i++)
+            {
+                float r = TableR * j / rings, q = TableR * (j + 1) / rings;
+                Point(At(i, r, 0.75f)); Point(At(i + 1, r, 0.75f)); Point(At(i + 1, q, 0.75f)); Point(At(i, q, 0.75f));
+            }
+        Gl.glColor3f(0.55f, 0.42f, 0.32f);
+        for (int i = 0; i < sides; i++)
+        {
+            Vector3 n = At(i, 1, 0) - new Vector3(0, 0, TableZ);
+            Gl.glNormal3f(n.X, 0, n.Z);
+            Point(At(i, TableR, 0.69f)); Point(At(i + 1, TableR, 0.69f)); Point(At(i + 1, TableR, 0.75f)); Point(At(i, TableR, 0.75f));
+        }
+        Gl.glEnd();
+        Gl.glBindTexture(0x0DE1, 0);
+        Gl.glDisable(0x0DE1);
+        float leg = TableR * 0.6f;
+        foreach (float x in new[] { -leg, leg })
+            foreach (float z in new[] { TableZ - leg, TableZ + leg })
+                Box(x, 0.35f, z, 0.09f, 0.7f, 0.09f, 0.2f, 0.12f, 0.07f);
     }
 
     Vector3 Bulb { get { return new Vector3(MathF.Sin(clock * 0.9f) * 0.035f, 1.98f, -0.2f); } }
@@ -243,7 +278,7 @@ partial class Rulet
         {
             Vector3 from = Muzzle(HeldRot), way = Barrel(HeldRot);
             float far = Obstacle(from, way, out _);
-            if (Net && HitsFoe(from, way, out float onFoe)) far = Math.Min(far, onFoe);
+            if (Net && HitsPeer(from, way, Reach, out _, out float onFoe)) far = Math.Min(far, onFoe);
             if (!Net && !range && bot.Ray(from, way, out float onBot, out _)) far = Math.Min(far, onBot);
             Halo(from + way * (far - 0.02f), 0.004f + Vector3.Distance(Eye, from + way * far) * 0.004f, 1, 0.9f, 0.8f, 0.8f);
         }
@@ -315,10 +350,9 @@ partial class Rulet
         Room();
         DrawShells();
         DrawRounds();
-        if (range) DrawTargets(); else if (Net) DrawFoe(); else bot.Draw();
+        if (range) DrawTargets(); else if (Net) DrawPeers(); else bot.Draw();
         blood.Draw();
-        DrawArm(right);
-        DrawArm(left);
+        if (!Spectating) { DrawArm(right); DrawArm(left); }
         DrawGun();
         Glow();
         Gl.glDisable(0x0B50);
@@ -376,7 +410,7 @@ partial class Rulet
         if (shotgun) { DrawShotgun(); return; }
         Matrix4x4 where = held
             ? HeldRot * Matrix4x4.CreateTranslation(gunAt)
-            : Net && foeHolds ? foeGunRot * Matrix4x4.CreateTranslation(gunAt)
+            : Holder != null ? HolderRot(Holder) * Matrix4x4.CreateTranslation(gunAt)
             : !Net && bot.Holds ? Matrix4x4.CreateRotationZ(MathF.PI / 2) * bot.GunRot * Matrix4x4.CreateTranslation(gunAt)
             : Matrix4x4.CreateRotationZ(gunAt.Y > 0.8f ? 0 : MathF.PI / 2) * Matrix4x4.CreateTranslation(gunAt);
         Matrix4x4 spin = Matrix4x4.CreateTranslation(0, -0.198f, 0) * Matrix4x4.CreateRotationX(cylinder) * Matrix4x4.CreateTranslation(0, 0.198f, 0);
@@ -424,7 +458,10 @@ partial class Rulet
             }
             if (Over && ui.Click) { if (Net) AskNewRound(); else NewRound(false); }
             if (Net && talking > 0) ui.Text("MIC", w - 60 * s, 36 * s, 22 * s, 0.4f, 1, 0.4f);
-                        line.Draw(ui, frame);
+            if (Net && me.Seated) // my colour and how many are still alive
+                ui.Text("YOU: " + Names[me.Slot] + "   ALIVE " + AliveCount + " / " + seats, 30 * s, 36 * s, 22 * s,
+                    Shirts[me.Slot, 0] + 0.35f, Shirts[me.Slot, 1] + 0.35f, Shirts[me.Slot, 2] + 0.35f, 1, 0);
+            line.Draw(ui, frame);
             return;
         }
 
@@ -442,7 +479,7 @@ partial class Rulet
         {
             Title("RUSSIAN ROULETTE", 58);
             if (ui.Button("play", "PLAY VS BOT", x, h * 0.4f - gap, bw, bh, age, 0)) { Leave(""); NewRound(false); Open(Page.Play); }
-            if (ui.Button("friend", "PLAY WITH A FRIEND", x, h * 0.4f, bw, bh, age, 0)) { netNote = ""; Open(Page.Friend); }
+            if (ui.Button("friend", "PLAY WITH FRIENDS", x, h * 0.4f, bw, bh, age, 0)) { netNote = ""; Open(Page.Friend); }
             if (ui.Button("range", "TRAINING RANGE", x, h * 0.4f + gap, bw, bh, age, 1)) { Leave(""); NewRound(true); Open(Page.Play); }
             if (ui.Button("set", "SETTINGS", x, h * 0.4f + gap * 2, bw, bh, age, 2)) { back = Page.Main; Open(Page.Settings); }
             if (ui.Button("quit", "QUIT", x, h * 0.4f + gap * 3, bw, bh, age, 3)) FindForm().Close();

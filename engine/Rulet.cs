@@ -205,7 +205,7 @@ class Arm
         if (limp) Speed += (new Vector3(0, -9.8f, 0) - Speed * 2) * dt;
         else Speed += ((target - Wrist) * 130 - Speed * 2 * MathF.Sqrt(130) * damping) * dt;
         Wrist += Speed * dt;
-        if (Wrist.X > -0.8f && Wrist.X < 0.8f && Wrist.Z > -0.64f && Wrist.Z < 0.48f && Wrist.Y < 0.79f) { Wrist.Y = 0.79f; Speed.Y = 0; }
+        if (Rulet.OverTable(Wrist.X, Wrist.Z) && Wrist.Y < 0.79f) { Wrist.Y = 0.79f; Speed.Y = 0; }
 
         Vector3 d = Wrist - Shoulder;
         float length = Math.Max(d.Length(), 0.001f);
@@ -681,7 +681,7 @@ class Blood
         pool = Math.Min(0.3f, pool + seconds * 0.035f);
     }
 
-    static float Surface(Vector3 p) { return Math.Abs(p.X) < 0.8f && p.Z > -0.64f && p.Z < 0.48f && p.Y > 0.7f ? 0.751f : 0.002f; }
+    static float Surface(Vector3 p) { return Rulet.OverTable(p.X, p.Z) && p.Y > 0.7f ? 0.751f : 0.002f; }
 
     public void Update(float dt)
     {

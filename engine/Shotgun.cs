@@ -88,7 +88,7 @@ partial class Rulet
             if (!ejected && p >= 0.45f)
             {
                 ejected = true;
-                Matrix4x4 rot = held ? HeldRot : Net && foeHolds ? foeGunRot : !Net && bot.Holds ? Upright(bot.GunRot) : Matrix4x4.CreateRotationZ(MathF.PI / 2);
+                Matrix4x4 rot = held ? HeldRot : Holder != null ? HolderRot(Holder) : !Net && bot.Holds ? Upright(bot.GunRot) : Matrix4x4.CreateRotationZ(MathF.PI / 2);
                 shells.Add(new Shell { At = gunAt + Vector3.TransformNormal(new Vector3(0.035f, 0.04f, -0.09f), rot),
                     Speed = Vector3.TransformNormal(new Vector3(1.1f, 0.7f, 0.25f), rot) });
                 if (shells.Count > 30) shells.RemoveAt(0);
@@ -103,7 +103,7 @@ partial class Rulet
             s.Speed.Y -= 9.8f * dt;
             s.At += s.Speed * dt;
             s.Turn += dt * 900;
-            float ground = Math.Abs(s.At.X) < 0.8f && s.At.Z > -0.64f && s.At.Z < 0.48f && s.At.Y > 0.7f ? 0.762f : 0.012f;
+            float ground = OverTable(s.At.X, s.At.Z) && s.At.Y > 0.7f ? 0.762f : 0.012f;
             if (s.At.Y > ground || s.Speed.Y > 0) continue;
             s.At.Y = ground;
             if (s.Speed.Y < -0.7f) s.Speed = new Vector3(s.Speed.X * 0.5f, -s.Speed.Y * 0.3f, s.Speed.Z * 0.5f);
@@ -154,12 +154,12 @@ partial class Rulet
     void DrawShotgun()
     {
         Matrix4x4 rot = held ? HeldRot
-            : Net && foeHolds ? foeGunRot
+            : Holder != null ? HolderRot(Holder)
             : !Net && bot.Holds ? Upright(bot.GunRot)
             : Matrix4x4.CreateRotationZ(MathF.PI / 2); // lying on its side
         Matrix4x4 where = rot * Matrix4x4.CreateTranslation(gunAt);
-        float slide = Net && foeHolds && !held ? foeRack : rack;
-        float squeeze = Net && foeHolds && !held ? foePull : pull;
+        float slide = Holder != null && !held ? Holder.Rack : rack;
+        float squeeze = Holder != null && !held ? Holder.Pull : pull;
         Matrix4x4 back = Matrix4x4.CreateTranslation(0, 0, slide * PumpTravel) * where;
         Matrix4x4 finger = Matrix4x4.CreateTranslation(-triggerPin) * Matrix4x4.CreateRotationX(-0.3f * squeeze)
             * Matrix4x4.CreateTranslation(triggerPin) * where;

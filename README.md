@@ -8,6 +8,7 @@ Yeni sohbette önce bu dosyayı oku.
 - Kullanıcıyla Türkçe, "dayı" diye samimi konuşuyoruz. GitHub'ı yeni öğreniyor, adımlar basit anlatılsın.
 
 ## Son durum
+- step65: kol titremesi düzeltildi (iki sebep: nişan hesabı namlu ucundan geri besleniyordu, el dönüşü normalize edilmiyordu). Online 2-8 kişi: lobi + START, 3+ kişide yuvarlak masa, son kalan kazanır, geç gelen izler. step65 eski sürümlerle birlikte oynayamaz. Sahte sunucuyla ekransız testte denendi; Windows'ta ve gerçek sunucularda henüz oynanmadı.
 - step64: pompalıda karıştırma kalktı, boş tetikte fişek çıkmıyor, elle mermi takma (engine/HandReload.cs), yeni gore. Ekransız testte denendi.
 - step63: pompalı eklendi (engine/Shotgun.cs), menüden silah seçimi. Ekransız testte denendi, Windows'ta henüz oynanmadı.
 - Önceki teslim: step61 (oda koduyla internetten online, 3D sesli sohbet).
@@ -21,7 +22,8 @@ Yeni sohbette önce bu dosyayı oku.
 - [x] Online'da silah seçilsin, sonradan değiştirilebilsin (değişince el baştan başlar).
 - [x] Ayarlardan iki reload türü: masadan mermileri elle takma ve mevcut minigame (ikisi de training range).
 - [x] Daha gerçekçi gore.
-- [ ] Sonra: 8 kişilik masa, free roam ve haritalar, büyük training range, yeni silahlar.
+- [x] 8 kişilik masa.
+- [ ] Sonra: free roam ve haritalar, büyük training range, yeni silahlar.
 
 ## Dosya düzeni
 GitHub'a siteden yüklenirken bazı model dosyaları en dışa düştü. Doğru yerleri:
