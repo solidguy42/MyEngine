@@ -8,6 +8,7 @@ using System.Windows.Forms;
 static class Options
 {
     public static int Mouse = 10, Volume = 8, Quality = 2, Fps = 3;
+    public static int Gun; // 0 revolver, 1 shotgun
     public static int Voice = 1, VoiceVolume = 6, MicLevel = 6;
     public static bool Gore = true, Fullscreen = false, Blur = true;
     public static readonly int[] FpsSteps = { 30, 60, 75, 144, 240, 0 };
@@ -40,6 +41,7 @@ static class Options
                 else if (p[0] == "volume") Volume = Math.Clamp(v, 0, 10);
                 else if (p[0] == "quality") Quality = Math.Clamp(v, 0, 2);
                 else if (p[0] == "fps") Fps = Math.Clamp(v, 0, FpsSteps.Length - 1);
+                else if (p[0] == "gun") Gun = Math.Clamp(v, 0, 1);
                 else if (p[0] == "voice") Voice = Math.Clamp(v, 0, 2);
                 else if (p[0] == "vvol") VoiceVolume = Math.Clamp(v, 0, 10);
                 else if (p[0] == "mic") MicLevel = Math.Clamp(v, 1, 10);
@@ -55,7 +57,7 @@ static class Options
     public static void Save()
     {
         var lines = new List<string> { "mouse=" + Mouse, "volume=" + Volume, "quality=" + Quality, "fps=" + Fps,
-            "voice=" + Voice, "vvol=" + VoiceVolume, "mic=" + MicLevel, "gore=" + (Gore ? 1 : 0), "blur=" + (Blur ? 1 : 0), "fullscreen=" + (Fullscreen ? 1 : 0) };
+            "gun=" + Gun, "voice=" + Voice, "vvol=" + VoiceVolume, "mic=" + MicLevel, "gore=" + (Gore ? 1 : 0), "blur=" + (Blur ? 1 : 0), "fullscreen=" + (Fullscreen ? 1 : 0) };
         for (int i = 0; i < Bind.Length; i++) lines.Add("key" + i + "=" + (int)Bind[i]);
         try { File.WriteAllLines("rulet.cfg", lines); }
         catch (Exception) { } // a read-only folder only means settings are not remembered
@@ -268,7 +270,7 @@ static class RuletSound
 
     static float[] Make(string name)
     {
-        float seconds = name == "bang" ? 1.4f : name == "ring" || name == "ambient" ? 4 : name == "heart" ? 0.85f : name == "ding" || name == "splat" ? 0.5f : 0.08f;
+        float seconds = name == "boom" ? 1.8f : name == "pump" ? 0.4f : name == "bang" ? 1.4f : name == "ring" || name == "ambient" ? 4 : name == "heart" ? 0.85f : name == "ding" || name == "splat" ? 0.5f : 0.08f;
         var s = new float[(int)(Rate * seconds)];
         var random = new Random(name.Length);
         float soft = 0;
@@ -281,6 +283,9 @@ static class RuletSound
             s[i] = name switch
             {
                 "bang" => noise * MathF.Exp(-t * 30) + soft * 1.8f * MathF.Exp(-t * 4) + Tone(60) * MathF.Exp(-t * 8),
+                "boom" => noise * MathF.Exp(-t * 18) + soft * 2.6f * MathF.Exp(-t * 3) + Tone(42) * 1.3f * MathF.Exp(-t * 6),
+                // two metal clacks: back, then forward
+                "pump" => (noise * 0.7f + Tone(520) * 0.5f) * (MathF.Exp(-t * 45) + (t > 0.2f ? MathF.Exp(-(t - 0.2f) * 55) * 1.2f : 0)),
                 "ring" => Tone(6200) * 0.18f * MathF.Exp(-t * 0.9f) * Math.Min(1, t * 3),
                 "ambient" => soft * 0.5f + Tone(50) * 0.05f + Tone(100) * 0.02f,
                 "heart" => Thump(0) * 1.4f + Thump(0.22f),

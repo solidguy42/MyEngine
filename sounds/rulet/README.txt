@@ -2,6 +2,8 @@ Kendi seslerini bu klasore koy. Dosya adi asagidaki gibi olmali, sonu .wav ya da
 Dosya yoksa oyun kodla uretilen sesi kullanir.
 
 bang     silah patlamasi
+boom     pompali patlamasi
+pump     pompa cekme (sak-sak)
 click    bos tetik
 tick     top donerken tikirti
 load     mermi takma / cikarma

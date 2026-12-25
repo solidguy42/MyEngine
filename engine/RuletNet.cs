@@ -7,7 +7,7 @@ using System.Windows.Forms;
 // Playing with a friend. The host keeps the secret: where the bullet is.
 partial class Rulet
 {
-    const byte Pose = 1, Pull = 2, Shot = 3, Spun = 4, Round = 5, AskRound = 6, Talk = 7;
+    const byte Pose = 1, Pull = 2, Shot = 3, Spun = 4, Round = 5, AskRound = 6, Talk = 7, SwitchGun = 8;
 
     Online net;
     bool linked, myTurn_, foeDead, foeHolds, waiting;
@@ -18,6 +18,8 @@ partial class Rulet
     float waited, foeCylinder, foeTwirl, foePull, sendWait, talking, foeTalking;
     int hang;
     bool hostStarts = true; // who has the gun first, swaps every round
+    int netGun; // the gun of this online match, the host keeps it
+    float foeRack;
     float foeYaw, foePitch; // where the friend is looking
 
     static readonly Matrix4x4 HalfTurn = Matrix4x4.CreateRotationY(MathF.PI);
@@ -60,6 +62,7 @@ partial class Rulet
             WriteRot(w, held ? HeldRot : Matrix4x4.Identity);
             w.Write(cylinder); w.Write(twirl); w.Write(pull);
             w.Write(yaw); w.Write(pitch);
+            w.Write(rack);
         });
     }
 
@@ -78,6 +81,7 @@ partial class Rulet
         foeGunRot = ReadRot(r);
         foeCylinder = r.ReadSingle(); foeTwirl = r.ReadSingle(); foePull = r.ReadSingle();
         foeYaw = r.ReadSingle(); foePitch = r.ReadSingle();
+        foeRack = r.ReadSingle();
     }
 
     // does a bullet from my gun reach the friend?
@@ -142,11 +146,13 @@ partial class Rulet
         if (!live)
         {
             RuletSound.Play("click");
+            if (mine && shotgun) Rack();
             line.Say(!self ? "BLANK! " + (mine ? "You" : "Your friend") + " must shoot twice under the chin." : passed ? "Click... still alive." : "Click. One more.", 3);
         }
         else
         {
-            RuletSound.Play("bang"); flash = 0.09f; flashAt = from; shock = 1;
+            RuletSound.Play(shotgun ? "boom" : "bang"); flash = 0.09f; flashAt = from; shock = 1;
+            if (mine && shotgun) Rack();
             if (mine) { gunHand.Speed += Vector3.TransformNormal(new Vector3(0, 0.5f, 1.1f), gunHand.HandRot); recoil = 0.55f; }
             tracerFrom = from; tracerTo = from + way * (hit ? Vector3.Distance(from, mine ? foeHead : Eye) : Obstacle(from, way, out _)); tracer = 0.07f;
             bool iDie = self ? mine : hit && !mine, theyDie = self ? !mine : hit && mine;
@@ -154,10 +160,24 @@ partial class Rulet
             else if (theyDie)
             {
                 foeDead = true;
-                blood.Burst(foeHead, self ? Vector3.Normalize(new Vector3(0, 1, -0.3f)) : way, true);
-                RuletSound.Play("splat"); Splash(14);
+                Vector3 out_ = self ? Vector3.Normalize(new Vector3(0, 1, -0.3f)) : way;
+                blood.Burst(foeHead, out_, true);
+                if (shotgun) blood.Burst(foeHead, out_, true);
+                RuletSound.Play("splat"); Splash(shotgun ? 30 : 14);
             }
-            else { holes.Add((tracerTo - way * 0.004f, false)); line.Say("Missed! A new bullet goes in.", 3); }
+            else
+            {
+                holes.Add((tracerTo - way * 0.004f, false));
+                if (shotgun)
+                    for (int i = 1; i < Pellets; i++)
+                    {
+                        Vector3 one = Spread(way);
+                        float far = Obstacle(from, one, out bool table);
+                        holes.Add((from + one * (far - 0.004f), table));
+                    }
+                TrimHoles();
+                line.Say("Missed! A new bullet goes in.", 3);
+            }
         }
         if (passed) leaving = 0.8f;
     }
@@ -172,7 +192,20 @@ partial class Rulet
     {
         if (!net.Host) { net.Send(AskRound, w => { }); return; }
         hostStarts = !hostStarts;
-        net.Send(Round, w => w.Write(hostStarts));
+        SendRound();
+        StartRound();
+    }
+
+    void SendRound() { net.Send(Round, w => { w.Write(hostStarts); w.Write((byte)netGun); }); }
+
+    // picking another gun starts a fresh round, for both players when online
+    void ChooseGun(int which)
+    {
+        Options.Gun = which; Options.Save();
+        if (!Net) { NewRound(range); return; }
+        if (!net.Host) { net.Send(SwitchGun, w => w.Write((byte)which)); return; }
+        netGun = which;
+        SendRound();
         StartRound();
     }
 
@@ -194,7 +227,9 @@ partial class Rulet
         {
             if (!net.Connected) return;
             linked = true; netNote = "";
-            hostStarts = true; StartRound(); Open(Page.Play);
+            hostStarts = true;
+            if (net.Host) { netGun = Options.Gun; SendRound(); }
+            StartRound(); Open(Page.Play);
             var line_ = net;
             // runs on the microphone's own thread
             Mic.Heard = sound =>
@@ -229,7 +264,8 @@ partial class Rulet
                     Apply(byHost, live, self, hit, hostNext, left_, from, way);
                 }
                 else if (m.type == Spun && net.Host && !myTurn_) { bullet = (turns + random.Next(6)) % 6; }
-                else if (m.type == Round && !net.Host) { hostStarts = r.ReadBoolean(); StartRound(); }
+                else if (m.type == Round && !net.Host) { hostStarts = r.ReadBoolean(); netGun = r.ReadByte() == 1 ? 1 : 0; StartRound(); }
+                else if (m.type == SwitchGun && net.Host) { netGun = r.ReadByte() == 1 ? 1 : 0; SendRound(); StartRound(); }
                 else if (m.type == AskRound && net.Host && (dead || foeDead)) AskNewRound();
                 else if (m.type == Talk && !dead && !foeDead)
                 {

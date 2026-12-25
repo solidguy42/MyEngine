@@ -19,8 +19,45 @@ class Glb
     public string[] Names;
     public Matrix4x4[] Global, InverseBind;
     public uint Texture;
+    public int[] Part; // only for merged models: which piece each point belongs to
+    Glb() { }
 
-    public Glb(string file)
+    // every mesh that partOf gives a number (not -1), welded into one with its own place applied
+    public static Glb Merge(string file, Func<string, int> partOf)
+    {
+        var g = new Glb();
+        g.Open(file);
+        var pos = new List<Vector3>(); var nor = new List<Vector3>(); var uv = new List<Vector2>();
+        var index = new List<int>(); var part = new List<int>();
+        JsonElement nodes = g.json.GetProperty("nodes");
+        int material = -1;
+        for (int n = 0; n < g.Names.Length; n++)
+        {
+            if (!nodes[n].TryGetProperty("mesh", out var mesh)) continue;
+            int which = partOf(g.Names[n]);
+            if (which < 0) continue;
+            var prim = g.json.GetProperty("meshes")[mesh.GetInt32()].GetProperty("primitives")[0];
+            var at = prim.GetProperty("attributes");
+            Vector3[] p = V3(g.Read(at.GetProperty("POSITION").GetInt32())), m = V3(g.Read(at.GetProperty("NORMAL").GetInt32()));
+            float[] t = g.Read(at.GetProperty("TEXCOORD_0").GetInt32());
+            int first = pos.Count;
+            foreach (float i in g.Read(prim.GetProperty("indices").GetInt32())) index.Add(first + (int)i);
+            for (int i = 0; i < p.Length; i++)
+            {
+                pos.Add(Vector3.Transform(p[i], g.Global[n]));
+                nor.Add(Vector3.Normalize(Vector3.TransformNormal(m[i], g.Global[n])));
+                uv.Add(new Vector2(t[i * 2], 1 - t[i * 2 + 1]));
+                part.Add(which);
+            }
+            material = prim.GetProperty("material").GetInt32();
+        }
+        if (material < 0) throw new Exception("No usable mesh in " + file);
+        g.Pos = pos.ToArray(); g.Nor = nor.ToArray(); g.Uv = uv.ToArray(); g.Index = index.ToArray(); g.Part = part.ToArray();
+        g.LoadTexture(material);
+        return g;
+    }
+
+    void Open(string file)
     {
         byte[] b = File.ReadAllBytes(file);
         int len = BitConverter.ToInt32(b, 12);
@@ -41,8 +78,16 @@ class Glb
         for (int i = 0; i < n; i++)
         {
             Global[i] = World(nodes, i);
-            if (nodes[i].TryGetProperty("mesh", out _)) meshNode = i;
         }
+    }
+
+    public Glb(string file)
+    {
+        Open(file);
+        JsonElement nodes = json.GetProperty("nodes");
+        int meshNode = 0;
+        for (int i = 0; i < Names.Length; i++)
+            if (nodes[i].TryGetProperty("mesh", out _)) meshNode = i;
 
         var prim = json.GetProperty("meshes")[0].GetProperty("primitives")[0];
         var at = prim.GetProperty("attributes");
@@ -72,7 +117,12 @@ class Glb
                 Nor[i] = Vector3.Normalize(Vector3.TransformNormal(Nor[i], Global[meshNode]));
             }
 
-        int tex = json.GetProperty("materials")[0].GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32();
+        LoadTexture(0);
+    }
+
+    void LoadTexture(int material)
+    {
+        int tex = json.GetProperty("materials")[material].GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32();
         int image = json.GetProperty("textures")[tex].GetProperty("source").GetInt32();
         var view = json.GetProperty("bufferViews")[json.GetProperty("images")[image].GetProperty("bufferView").GetInt32()];
         string temp = Path.GetTempFileName();
@@ -192,6 +242,9 @@ class Bot
     float clock, t = -1, wait, deadFor = -1, spinFor;
     bool fired;
     public bool AtPlayer;
+    public bool Long; // a shotgun: held in front with both hands
+    public Vector3 MuzzleAt, ForendAt; // on the long gun, measured from its grip
+    Vector3[] posed = new Vector3[16];
     Vector3 elbowAim, wristAim, aimWay = Vector3.UnitZ;
     int shoulderJoint = 4;
     Vector3 gunFrom;
@@ -267,10 +320,10 @@ class Bot
 
     public void Die(Vector3 way, Vector3 hit)
     {
-        bool armUp = Holds;
+        bool armUp = Holds, longUp = Long && t >= 1 && t < Start + 2.4f + wait;
         deadFor = 0; t = -1; time = 0;
-        Array.Copy(joint, p, 16);
-        if (!armUp) // the arm was resting, not at the temple: start it like the other one
+        Array.Copy(longUp ? posed : joint, p, 16);
+        if (!armUp && !longUp) // the arm was resting, not at the temple: start it like the other one
         {
             int gunArm = Vector3.Distance(joint[6], wrist[1]) < Vector3.Distance(joint[9], wrist[1]) ? 4 : 7, rest = 11 - gunArm;
             float middle = (joint[gunArm].X + joint[rest].X) / 2;
@@ -381,16 +434,42 @@ class Bot
     static float Ease(float v) { v = Math.Clamp(v, 0, 1); return v * v * (3 - 2 * v); }
     float Raised { get { float down = Start + 1.4f + wait; return t < down ? Ease(t - Start) : 1 - Ease(t - down); } }
 
+    // where the long gun is when fully raised
+    void LongPose(out Vector3 grip, out Matrix4x4 upright)
+    {
+        if (AtPlayer)
+        {
+            grip = joint[1] + new Vector3(-0.1f, 0.06f, 0.24f);
+            upright = Rulet.Look(Vector3.Normalize(Rulet.Eye - grip));
+        }
+        else // muzzle under its own chin
+        {
+            upright = Rulet.Look(Vector3.Normalize(new Vector3(0.12f, 0.72f, -0.68f)));
+            grip = (joint[2] + joint[3]) / 2 + new Vector3(0, -0.11f, 0.09f) - Vector3.TransformNormal(MuzzleAt, upright);
+        }
+    }
+
     public Matrix4x4 GunRot
     {
         get
         {
+            if (Long)
+            {
+                LongPose(out _, out Matrix4x4 upright);
+                var aim = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateRotationZ(-MathF.PI / 2) * upright);
+                return Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(turn[0], aim, Raised));
+            }
             var up = AtPlayer ? Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateRotationZ(-MathF.PI / 2) * Rulet.Look(aimWay)) : turn[1];
             return Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(turn[0], up, Raised));
         }
     }
     public Vector3 GunAt(Vector3 grip)
     {
+        if (Long)
+        {
+            LongPose(out Vector3 to, out _);
+            return Vector3.Lerp(wrist[0] + Vector3.TransformNormal(grip, GunRot), to, Raised);
+        }
         if (AtPlayer) return Vector3.Lerp(wrist[0], wristAim, Raised) + Vector3.TransformNormal(grip, GunRot);
         return Vector3.Lerp(wrist[0], wrist[1], Raised) + Vector3.TransformNormal(grip, GunRot);
     }
@@ -399,14 +478,6 @@ class Bot
     void Point(out Vector3[] at, out Vector3[] up)
     {
         int s = shoulderJoint, first = s == 4 ? 3 : 5;
-        Matrix4x4 Bend(Vector3 a, Vector3 b, Vector3 a2, Vector3 b2)
-        {
-            Vector3 x = Vector3.Normalize(b - a), y = Vector3.Normalize(b2 - a2);
-            Vector3 axis = Vector3.Cross(x, y);
-            Quaternion q = axis.LengthSquared() < 1e-6f ? Quaternion.Identity
-                : Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(Math.Clamp(Vector3.Dot(x, y), -1, 1)));
-            return Matrix4x4.CreateTranslation(-a) * Matrix4x4.CreateFromQuaternion(q) * Matrix4x4.CreateTranslation(a2);
-        }
         Matrix4x4 upper = Bend(joint[s], joint[s + 1], joint[s], elbowAim);
         Matrix4x4 lower = Bend(joint[s + 1], joint[s + 2], elbowAim, wristAim);
         at = new Vector3[pos[13].Length]; up = new Vector3[at.Length];
@@ -422,6 +493,57 @@ class Bot
             }
     }
 
+    // both arms bent so the hands reach the long gun
+    void Hold(Vector3 gripOffset, out Vector3[] at, out Vector3[] up)
+    {
+        Matrix4x4 rot = GunRot, gun = Matrix4x4.CreateRotationZ(MathF.PI / 2) * rot;
+        Vector3 grip = GunAt(gripOffset);
+        int gunArm = Vector3.Distance(joint[6], wrist[1]) < Vector3.Distance(joint[9], wrist[1]) ? 4 : 7;
+        var move = new Matrix4x4[11];
+        for (int i = 0; i < 11; i++) move[i] = Matrix4x4.Identity;
+        Array.Copy(joint, posed, 16);
+        foreach (int s in new[] { 4, 7 })
+        {
+            Vector3 target = s == gunArm ? grip - Vector3.TransformNormal(gripOffset, rot)
+                : Vector3.Lerp(joint[s + 2], grip + Vector3.TransformNormal(ForendAt + new Vector3(0, -0.04f, 0.03f), gun), Raised);
+            float upper = Vector3.Distance(joint[s], joint[s + 1]), lower = Vector3.Distance(joint[s + 1], joint[s + 2]);
+            // the target is where the palm goes; the wrist stays a hand's length short of it
+            target -= Vector3.Normalize(target - joint[s]) * 0.07f * Raised;
+            Vector3 d = target - joint[s];
+            float reach = Math.Clamp(d.Length(), Math.Abs(upper - lower) + 0.02f, upper + lower - 0.005f);
+            Vector3 u = Vector3.Normalize(d);
+            float x = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+            Vector3 pole = new Vector3(joint[s].X * 2.5f, -1, -0.2f);
+            pole -= u * Vector3.Dot(pole, u);
+            Vector3 elbow = joint[s] + u * x + Vector3.Normalize(pole) * MathF.Sqrt(Math.Max(upper * upper - x * x, 0));
+            Vector3 hand = joint[s] + u * reach;
+            int first = s == 4 ? 3 : 5;
+            move[first] = Bend(joint[s], joint[s + 1], joint[s], elbow);
+            move[first + 1] = Bend(joint[s + 1], joint[s + 2], elbow, hand);
+            posed[s + 1] = elbow; posed[s + 2] = hand;
+        }
+        at = new Vector3[pos[13].Length]; up = new Vector3[at.Length];
+        for (int v = 0; v < at.Length; v++)
+            for (int k = 0; k < 4; k++)
+            {
+                float w = weight[v * 4 + k];
+                if (w == 0) continue;
+                Matrix4x4 m = move[seg[v * 4 + k]];
+                at[v] += Vector3.Transform(pos[13][v], m) * w;
+                up[v] += Vector3.TransformNormal(nor[13][v], m) * w;
+            }
+    }
+
+    // turns a bone lying from a to b into one lying from a2 towards b2
+    static Matrix4x4 Bend(Vector3 a, Vector3 b, Vector3 a2, Vector3 b2)
+    {
+        Vector3 x = Vector3.Normalize(b - a), y = Vector3.Normalize(b2 - a2);
+        Vector3 axis = Vector3.Cross(x, y);
+        Quaternion q = axis.LengthSquared() < 1e-6f ? Quaternion.Identity
+            : Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(Math.Clamp(Vector3.Dot(x, y), -1, 1)));
+        return Matrix4x4.CreateTranslation(-a) * Matrix4x4.CreateFromQuaternion(q) * Matrix4x4.CreateTranslation(a2);
+    }
+
     public void Draw()
     {
         float idle = clock * 12 / 4.3f;
@@ -434,7 +556,7 @@ class Bot
             else if (t < Start + 2.4f + wait) { a = 12; b = 13; mix = Raised; }
             else { a = 12; b = 0; mix = Ease(t - Start - 2.4f - wait); }
         }
-        var key = (a, b, (int)(mix * 30) + (AtPlayer && t >= 0 ? 100 : 0));
+        var key = (a, b, (int)(mix * 30) + (AtPlayer && t >= 0 ? 100 : 0) + (Long ? 1000 : 0));
         if (list == 0) list = Gl.glGenLists(1);
         if (!key.Equals(shown) || Dead && dirty) // rebuild only when the pose has changed
         {
@@ -461,7 +583,8 @@ class Bot
                     }
             }
             Vector3[] from = pos[a], fromN = nor[a], to = pos[b], toN = nor[b];
-            if (!Dead && AtPlayer && a == 12 && b == 13) Point(out to, out toN);
+            if (!Dead && Long && a == 12 && b == 13) { Hold(Rulet.GripOffset, out at, out up); }
+            else if (!Dead && AtPlayer && a == 12 && b == 13) Point(out to, out toN);
             Gl.glNewList(list, 0x1300);
             Gl.glBegin(0x0004);
             foreach (int i in tri)

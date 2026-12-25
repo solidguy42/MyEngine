@@ -29,7 +29,7 @@ partial class Rulet
 
     void ResetRange()
     {
-        casings.Clear();
+        casings.Clear(); shells.Clear();
         fear = shock = 0;
         for (int i = 0; i < 6; i++) chambers[i] = 1;
         hits = shots = 0;
@@ -313,6 +313,7 @@ partial class Rulet
         Lamps();
 
         Room();
+        DrawShells();
         if (range) DrawTargets(); else if (Net) DrawFoe(); else bot.Draw();
         blood.Draw();
         DrawArm(right);
@@ -371,6 +372,7 @@ partial class Rulet
 
     void DrawGun()
     {
+        if (shotgun) { DrawShotgun(); return; }
         Matrix4x4 where = held
             ? HeldRot * Matrix4x4.CreateTranslation(gunAt)
             : Net && foeHolds ? foeGunRot * Matrix4x4.CreateTranslation(gunAt)
@@ -440,6 +442,7 @@ partial class Rulet
             if (ui.Button("range", "TRAINING RANGE", x, h * 0.4f + gap, bw, bh, age, 1)) { Leave(""); NewRound(true); Open(Page.Play); }
             if (ui.Button("set", "SETTINGS", x, h * 0.4f + gap * 2, bw, bh, age, 2)) { back = Page.Main; Open(Page.Settings); }
             if (ui.Button("quit", "QUIT", x, h * 0.4f + gap * 3, bw, bh, age, 3)) FindForm().Close();
+            if (ui.Button("gun", "GUN: " + GunName.ToUpperInvariant(), x, h * 0.4f + gap * 4, bw, bh, age, 3)) ChooseGun(shotgun ? 0 : 1);
         }
         else if (page == Page.Pause)
         {
@@ -449,6 +452,7 @@ partial class Rulet
             if (ui.Button("new", "RESTART", x, h * 0.4f + gap, bw, bh, age, 1)) { if (Net) AskNewRound(); else NewRound(range); Open(Page.Play); }
             if (ui.Button("set2", "SETTINGS", x, h * 0.4f + gap * 2, bw, bh, age, 2)) { back = Page.Pause; Open(Page.Settings); }
             if (ui.Button("main", "MAIN MENU", x, h * 0.4f + gap * 3, bw, bh, age, 3)) { Leave(""); NewRound(false); Open(Page.Main); }
+            if (ui.Button("gun2", "GUN: " + GunName.ToUpperInvariant(), x, h * 0.4f + gap * 4, bw, bh, age, 3)) { ChooseGun(shotgun ? 0 : 1); Open(Page.Play); }
         }
         else if (page == Page.Settings) Settings(x, h * 0.29f, Title);
         else if (page == Page.Friend) FriendPage(x, Title);
@@ -512,10 +516,21 @@ partial class Rulet
     {
         float s = ui.S, cx = ui.W / 2, cy = ui.H * 0.42f;
         ui.Rect(0, 0, ui.W, ui.H, 0, 0, 0, 0.5f);
-        ui.Circle(cx, cy, 150 * s, 0.32f, 0.33f, 0.35f, 1);
-        ui.Circle(cx, cy, 26 * s, 0.18f, 0.18f, 0.2f, 1);
+        if (shotgun) ui.Rect(cx - 250 * s, cy - 55 * s, 500 * s, 110 * s, 0.32f, 0.33f, 0.35f, 1); // the tube
+        else
+        {
+            ui.Circle(cx, cy, 150 * s, 0.32f, 0.33f, 0.35f, 1);
+            ui.Circle(cx, cy, 26 * s, 0.18f, 0.18f, 0.2f, 1);
+        }
         void Bullet(float x, float y, float r)
         {
+            if (shotgun) // seen from behind: red hull, brass head, primer
+            {
+                ui.Circle(x, y, r, 0.6f, 0.07f, 0.05f, 1);
+                ui.Circle(x, y, r * 0.75f, 0.78f, 0.58f, 0.2f, 1);
+                ui.Circle(x, y, r * 0.25f, 0.55f, 0.45f, 0.3f, 1);
+                return;
+            }
             ui.Circle(x, y, r, 0.78f, 0.58f, 0.2f, 1);
             ui.Circle(x, y, r * 0.62f, 0.72f, 0.45f, 0.28f, 1);
             ui.Circle(x - r * 0.2f, y - r * 0.2f, r * 0.2f, 1, 0.9f, 0.7f, 0.7f);
@@ -525,6 +540,7 @@ partial class Rulet
         {
             int c = (turns + i) % 6; // the top hole is the one that fires next
             float a = -MathF.PI / 2 + i * Notch, x = cx + MathF.Cos(a) * 92 * s, y = cy + MathF.Sin(a) * 92 * s;
+            if (shotgun) { x = cx + (i - 2.5f) * 80 * s; y = cy; }
             bool over = Vector2.Distance(ui.Mouse, new Vector2(x, y)) < 40 * s;
             ui.Circle(x, y, 38 * s, over ? 0.45f : 0.12f, over ? 0.35f : 0.11f, 0.1f, 1);
             slide[c] = Math.Max(0, slide[c] - frame * 5);
@@ -537,12 +553,12 @@ partial class Rulet
                 chambers[c] = 0; RuletSound.Play("load", 0.6f);
             }
         }
-        ui.Text("NEXT", cx, cy - 170 * s, 18 * s, 1, 0.8f, 0.5f);
+        ui.Text("NEXT", shotgun ? cx - 200 * s : cx, shotgun ? cy - 80 * s : cy - 170 * s, 18 * s, 1, 0.8f, 0.5f);
         float tray = cy + 230 * s;
         ui.Rect(cx - 170 * s, tray - 36 * s, 340 * s, 72 * s, 0.2f, 0.12f, 0.07f, 0.95f);
         for (int i = -2; i <= 2; i++) Bullet(cx + i * 62 * s, tray, 24 * s);
         if (ui.Click && ui.Over(cx - 170 * s, tray - 36 * s, 340 * s, 72 * s)) { dragging = true; ui.Click = false; RuletSound.Play("tick"); }
-        if (ui.Button("close", "CLOSE", cx + 290 * s, cy, 160 * s, 44 * s, 1, 0)) reloading = false;
+        if (ui.Button("close", "CLOSE", cx + (shotgun ? 350 : 290) * s, cy, 160 * s, 44 * s, 1, 0)) reloading = false;
         for (int i = casings.Count - 1; i >= 0; i--)
         {
             Casing k = casings[i];

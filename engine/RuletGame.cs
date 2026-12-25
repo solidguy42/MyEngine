@@ -14,7 +14,7 @@ partial class Rulet : EngineView
     static readonly Vector3 Seat = new Vector3(0, 1.35f, 0.55f);
     public static Vector3 Eye = Seat;
     static readonly Vector3 Home = new Vector3(0.17f, -0.22f, -0.42f);
-    static readonly Vector3 GripOffset = new Vector3(0, -0.035f, -0.065f);
+    public static readonly Vector3 GripOffset = new Vector3(0, -0.035f, -0.065f);
     static readonly Vector3 MySpot = new Vector3(0.12f, 0.775f, 0.2f), BotSpot = new Vector3(-0.02f, 0.775f, -0.12f);
     const float Notch = MathF.PI / 3;
     float yaw, pitch = -0.6f, slump, recoil;
@@ -108,6 +108,7 @@ partial class Rulet : EngineView
             a.Upper = Vector3.Distance(At("upperarm", a), At("lowerarm", a)) * scale;
             a.Lower = Vector3.Distance(At("lowerarm", a), At("hand", a)) * scale;
         }
+        LoadShotgun();
         FindParts();
         Vector3 min = gun.Pos[0], max = gun.Pos[0];
         foreach (var p in gun.Pos) { min = Vector3.Min(min, p); max = Vector3.Max(max, p); }
@@ -209,7 +210,9 @@ partial class Rulet : EngineView
 
     public void NewRound(bool training)
     {
-        range = training; reloading = false; foeDead = foeHolds = waiting = false;
+        range = training; reloading = false;
+        shotgun = (Net ? netGun : Options.Gun) == 1;
+        bot.Long = shotgun; rack = 0; rackTime = -1; shells.Clear(); foeDead = foeHolds = waiting = false;
         dead = held = played = spun = false; slump = 0; penalty = botPenalty = known = turns = ticked = 0; leaving = -1;
         cylinder = spinVel = pull = recoil = 0;
         bullet = random.Next(6); Eye = Seat; useLeft = false; gunHand = right; pitch = training ? -0.15f : -0.45f; yaw = 0;
@@ -240,12 +243,12 @@ partial class Rulet : EngineView
     }
 
     // rot is the upright rotation of the gun itself
-    Vector3 Muzzle(Matrix4x4 rot) { return gunAt + Vector3.TransformNormal(Vector3.Transform(Bore, Whirled()), rot); }
-    Vector3 Barrel(Matrix4x4 rot) { return Vector3.Normalize(Vector3.TransformNormal(Vector3.TransformNormal(-Vector3.UnitZ, Whirled()), rot)); }
+    Vector3 Muzzle(Matrix4x4 rot) { return gunAt + Vector3.TransformNormal(shotgun ? longBore : Vector3.Transform(Bore, Whirled()), rot); }
+    Vector3 Barrel(Matrix4x4 rot) { return shotgun ? Vector3.Normalize(Vector3.TransformNormal(-Vector3.UnitZ, rot)) : Vector3.Normalize(Vector3.TransformNormal(Vector3.TransformNormal(-Vector3.UnitZ, Whirled()), rot)); }
 
     void Bang(Matrix4x4 rot)
     {
-        RuletSound.Play("bang"); flash = 0.09f; shock = 1; flashAt = Muzzle(Upright(rot));
+        RuletSound.Play(shotgun ? "boom" : "bang"); flash = 0.09f; shock = 1; flashAt = Muzzle(Upright(rot));
     }
 
     void Die(Vector3 way)
@@ -254,14 +257,16 @@ partial class Rulet : EngineView
         gunVel = way; RuletSound.Play("ring", 0.8f); RuletSound.Play("splat");
         // the bullet goes in under the chin and leaves upwards
         blood.Burst(Vector3.Transform(new Vector3(0, -0.12f, -0.12f), Camera(1)), Vector3.Normalize(Vector3.TransformNormal(new Vector3(0, 1, -0.45f), Camera(1))), true);
-        Splash(60);
+        if (shotgun) blood.Burst(Vector3.Transform(new Vector3(0, -0.08f, -0.12f), Camera(1)), Vector3.Normalize(Vector3.TransformNormal(new Vector3(0, 1, -0.2f), Camera(1))), true);
+        Splash(shotgun ? 110 : 60);
     }
 
     void Kill(Vector3 way, Vector3 hit, bool head)
     {
         bot.Die(way, hit); bleed = 0;
         blood.Burst(hit, way, head); RuletSound.Play("splat");
-        if (head) Splash(14);
+        if (shotgun) blood.Burst(hit, way, head);
+        if (head) Splash(shotgun ? 30 : 14);
     }
 
     // a bullet really flies from the barrel: it can hit the bot, a target, the table or the wall
@@ -277,7 +282,7 @@ partial class Rulet : EngineView
             else { blood.Burst(hit, way, false); RuletSound.Play("splat"); line.Say("Flesh wound. The bot is still breathing.", 3); }
         }
         if (range) hitBot = HitTarget(from, way, ref far);
-        if (!hitBot) { holes.Add((from + way * (far - 0.004f), table)); if (holes.Count > 40) holes.RemoveAt(0); }
+        if (!hitBot) { holes.Add((from + way * (far - 0.004f), table)); if (holes.Count > (shotgun ? 90 : 40)) holes.RemoveAt(0); }
         tracerFrom = from; tracerTo = from + way * far; tracer = 0.07f;
     }
 
@@ -286,6 +291,7 @@ partial class Rulet : EngineView
         int at = turns % 6;
         bool live = range ? chambers[at] == 1 : at == bullet;
         if (!range && penalty > 0 && !aim) { line.Say("Penalty first: hold [" + Options.Name(2) + "] to put the gun under your chin.", 2); return; }
+        if (shotgun) Rack();
         turns++;
         if (range && live) chambers[at] = 2;
         Vector3 way = Barrel(HeldRot);
@@ -295,11 +301,11 @@ partial class Rulet : EngineView
             gunHand.Speed += Vector3.TransformNormal(new Vector3(0, 0.5f, 1.1f), gunHand.HandRot);
             recoil = 0.55f;
             if (aim) { Die(way * 1.5f); return; }
-            Fly(Muzzle(HeldRot), way);
+            Blast(Muzzle(HeldRot), way);
             if (range || bot.Dead) return;
             bullet = random.Next(6); turns = 0; cylinder = 0; ticked = 0; known = 0;
             EndTurn();
-            line.Say("The bullet is spent. A new one goes in, the cylinder is spun.", 3);
+            line.Say(shotgun ? "The shell is spent. A new one goes in, the shells are shuffled." : "The bullet is spent. A new one goes in, the cylinder is spun.", 3);
             return;
         }
         RuletSound.Play("click");
@@ -326,7 +332,7 @@ partial class Rulet : EngineView
             if (spin) atYou = random.NextDouble() < 0.15;
         }
         bot.Begin(0.7f + (float)random.NextDouble() * (chance > 0.3f ? 2.2f : 1), spin, atYou);
-        if (spin) line.Say("The bot spins the cylinder.", 2);
+        if (spin) line.Say(shotgun ? "The bot shuffles the shells." : "The bot spins the cylinder.", 2);
         else if (atYou) line.Say("The bot is pointing it at YOU.", 2.5f);
     }
 
@@ -335,6 +341,7 @@ partial class Rulet : EngineView
         bool live = turns % 6 == bullet;
         turns++;
         Vector3 way = Barrel(Upright(bot.GunRot));
+        if (shotgun) Rack();
         if (!live)
         {
             RuletSound.Play("click"); known++;
@@ -348,7 +355,7 @@ partial class Rulet : EngineView
             if (random.NextDouble() < 0.88) Die(way);
             else
             {
-                Fly(Muzzle(Upright(bot.GunRot)), Vector3.Normalize(way + new Vector3(0.3f, 0.1f, 0)));
+                Blast(Muzzle(Upright(bot.GunRot)), Vector3.Normalize(way + new Vector3(0.3f, 0.1f, 0)));
                 bullet = random.Next(6); turns = 0; cylinder = 0; ticked = 0;
                 line.Say("It missed! A new bullet goes in.", 3);
             }
@@ -374,7 +381,7 @@ partial class Rulet : EngineView
         if (page == Page.Pause || page == Page.Settings && back == Page.Pause || page == Page.Controls && back == Page.Pause) return;
         bool playing = page == Page.Play;
 
-        bool switchKey = playing && !dead && !reloading && Held(11);
+        bool switchKey = playing && !dead && !reloading && !(held && shotgun) && Held(11);
         if (switchKey && !switchWas) { useLeft = !useLeft; RuletSound.Play("hover"); }
         switchWas = switchKey;
         Arm h = Act;
@@ -391,6 +398,7 @@ partial class Rulet : EngineView
         if ((!held || gunHand != h) && playing && myTurn && leaving < 0 && closed >= 2 && Vector3.Distance(palm, gunAt) < 0.11f) { held = true; gunHand = h; }
         if (held && gunHand == h && closed == 0 && leaving < 0 && !reloading) held = false;
 
+        Support(seconds);
         aim = held && !reloading && Held(2);
         bool spinKey = playing && Held(8);
         if (held && spinKey && !spinWas && !reloading)
@@ -402,6 +410,7 @@ partial class Rulet : EngineView
                 if (Net) { if (net.Host) bullet = (turns + random.Next(6)) % 6; else net.Send(Spun, w => { }); }
             }
             else line.Say(penalty > 0 ? "No spinning during a penalty." : "Only one spin per turn.", 1.5f);
+            if (shotgun && spinVel > 0) Rack();
         }
         spinWas = spinKey;
         bool reloadKey = playing && Held(10);
@@ -413,16 +422,17 @@ partial class Rulet : EngineView
         if (spinVel > 3) { cylinder += spinVel * seconds; spinVel *= MathF.Exp(-1.6f * seconds); turns = (int)MathF.Ceiling(cylinder / Notch); }
         else { spinVel = 0; cylinder += (turns * Notch - cylinder) * Math.Min(1, 14 * seconds); }
         int notch = (int)(cylinder / Notch);
-        if (notch != ticked) { ticked = notch; RuletSound.Play("tick"); }
+        if (notch != ticked) { ticked = notch; if (!shotgun) RuletSound.Play("tick"); }
+        StepPump(seconds);
 
         pull = held ? Math.Clamp((gunHand.Curl[3] - 0.15f) / 0.8f, 0, 1) : 0;
         bool trigger = pull > 0.95f;
-        if (trigger && !triggerWas && held && spinVel == 0 && leaving < 0 && !played && !reloading && !dead && (!Net || myTurn_ && !foeDead)) { if (Net) NetTrigger(); else Shoot(); }
+        if (trigger && !triggerWas && held && spinVel == 0 && rackTime < 0 && leaving < 0 && !played && !reloading && !dead && (!Net || myTurn_ && !foeDead)) { if (Net) NetTrigger(); else Shoot(); }
         triggerWas = trigger;
         if (leaving >= 0 && (leaving -= seconds) < 0) held = false;
         flash = Math.Max(0, flash - seconds); tracer -= seconds; recoil *= MathF.Exp(-9 * seconds);
 
-        if (held && playing && Held(9)) twirl += seconds * 16;
+        if (held && playing && !shotgun && Held(9)) twirl += seconds * 16;
         else twirl += (MathF.Round(twirl / MathF.Tau) * MathF.Tau - twirl) * Math.Min(1, 10 * seconds);
 
         if (Net && leaving >= 0) spun = false;
@@ -431,7 +441,7 @@ partial class Rulet : EngineView
         if (Net && foeHolds && !held) { gunAt = foeGunAt; gunVel = Vector3.Zero; }
         else if (!Net && bot.Holds) { gunAt = bot.GunAt(GripOffset); gunVel = Vector3.Zero; }
 
-        // the revolver slides to whoever has the turn
+        // the gun slides to whoever has the turn
         loose = held || (Net ? foeHolds : bot.Holds) || Over ? 0 : loose + seconds;
         if (loose > (range ? 4 : 0.6f) && (!range || Vector3.Distance(gunAt, MySpot) > 0.3f || gunAt.Y < 0.7f))
         {
@@ -519,15 +529,15 @@ partial class Rulet : EngineView
         else if (bot.Dead || foeDead) line.Say("YOU WIN.   Click to play again.");
         else if (range)
         {
-            if (reloading) line.Say("Drag bullets into the chambers. Right click empties one.");
-            else if (!held) line.Say("Bring your hand right to the revolver, then " + grab + ".   [Shift + WASD] walk");
-            else line.Say("[" + Options.Name(6) + "] fire   [" + Options.Name(10) + "] reload   [" + Options.Name(8) + "] spin");
+            if (reloading) line.Say(shotgun ? "Drag shells into the tube. Right click takes one out." : "Drag bullets into the chambers. Right click empties one.");
+            else if (!held) line.Say("Bring your hand right to the " + GunName + ", then " + grab + ".   [Shift + WASD] walk");
+            else line.Say("[" + Options.Name(6) + "] fire   [" + Options.Name(10) + "] reload   [" + Options.Name(8) + "] " + (shotgun ? "shuffle" : "spin"));
         }
         else if (!myTurn) line.Say(Net ? "Your friend's turn..." : "The bot's turn...");
-        else if (!held) line.Say((penalty > 0 ? "PENALTY. " : "YOUR TURN. ") + grab + " on the revolver.");
+        else if (!held) line.Say((penalty > 0 ? "PENALTY. " : "YOUR TURN. ") + grab + " on the " + GunName + ".");
         else if (penalty > 0) line.Say("PENALTY x" + penalty + ": hold [" + Options.Name(2) + "] (chin), then [" + Options.Name(6) + "].");
         else if (aim) line.Say("[" + Options.Name(6) + "] pull the trigger.");
-        else line.Say("[" + Options.Name(2) + "] your chin   or aim at your opponent, then [" + Options.Name(6) + "].   [" + Options.Name(8) + "] spin   [" + Options.Name(11) + "] other hand");
+        else line.Say("[" + Options.Name(2) + "] your chin   or aim at your opponent, then [" + Options.Name(6) + "].   [" + Options.Name(8) + "] " + (shotgun ? "shuffle" : "spin   [" + Options.Name(11) + "] other hand"));
     }
 
     // the revolver is one mesh, but its moving pieces are separate islands of triangles
@@ -574,11 +584,13 @@ partial class Rulet : EngineView
         {
             float x = Side(a);
             bool holds = held && a == gunHand;
+            bool supports = shotgun && held && !holds && !dead;
             Matrix4x4 want;
             Matrix4x4 turnY = Matrix4x4.CreateRotationY(yaw);
             // under the chin: barrel up and back towards you, grip held from the front
-            Matrix4x4 chin = Matrix4x4.CreateRotationZ(MathF.PI) * Look(new Vector3(0, 0.83f, 0.55f)) * turnY;
-            if (holds && aim) want = Matrix4x4.CreateRotationZ(-x * MathF.PI / 2) * chin;
+            Matrix4x4 chin = Matrix4x4.CreateRotationZ(MathF.PI) * Look(shotgun ? new Vector3(0, 0.7f, 0.71f) : new Vector3(0, 0.83f, 0.55f)) * turnY;
+            if (supports) want = SupportRot(Side(gunHand)) * HeldRot;
+            else if (holds && aim) want = Matrix4x4.CreateRotationZ(-x * MathF.PI / 2) * chin;
             else if (holds)
             {
                 // the barrel points at what is in the middle of the screen; the wrist can still twist it
@@ -593,18 +605,28 @@ partial class Rulet : EngineView
                 a.HandRot = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(
                     Quaternion.CreateFromRotationMatrix(a.HandRot), Quaternion.CreateFromRotationMatrix(want), 1 - MathF.Exp(-15 * dt)));
 
-            Vector3 target = Vector3.Transform(a.Reach, eyes);
+            // a long gun is held closer to the body, so the other hand can reach the forend
+            Vector3 reach = shotgun && holds ? a.Reach + new Vector3(-x * 0.07f, -0.01f, 0.19f) : a.Reach;
+            Vector3 target = Vector3.Transform(reach, eyes);
             Vector3 grip = Vector3.TransformNormal(GripOffset, a.HandRot);
-            if (holds && aim)
+            if (supports)
+            {
+                target = gunAt + Vector3.TransformNormal(forend + new Vector3(0, 0, rack * PumpTravel), HeldRot) - grip;
+                if (Vector3.Distance(a.Wrist, target) < 0.07f) { a.Wrist = target; a.Speed = Vector3.Zero; }
+            }
+            else if (holds && aim)
             {
                 Vector3 muzzle = Eye + Vector3.TransformNormal(new Vector3(0, -0.17f, -0.13f), turnY);
-                target = muzzle - Vector3.TransformNormal(Bore, chin) - grip;
+                target = muzzle - Vector3.TransformNormal(shotgun ? longBore : Bore, chin) - grip;
             }
             // only when the hand is already right by the gun and closing does it settle onto the grip
             else if (!holds && a == Act && !bot.Busy && !foeHolds && a.Curl[0] + a.Curl[1] + a.Curl[2] > 0.6f
                 && Vector3.Distance(target + grip, gunAt) < 0.2f)
                 target = gunAt - grip;
-            a.Move(dt, Vector3.Transform(new Vector3(0.2f * x, -0.3f - slump * 0.3f, -0.08f), body), target,
+            // holding a long gun, the free side's shoulder comes forward
+            Vector3 shoulder = new Vector3(0.2f * x, -0.3f - slump * 0.3f, -0.08f);
+            if (a != gunHand) shoulder += new Vector3(-0.07f * x, 0.02f, -0.15f) * stance;
+            a.Move(dt, Vector3.Transform(shoulder, body), target,
                 Vector3.Transform(new Vector3(0.6f * x, -0.7f, 0), body), dead, 0.76f);
         }
 
