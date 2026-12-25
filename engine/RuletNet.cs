@@ -17,6 +17,8 @@ partial class Rulet
     Matrix4x4 foeGunRot = Matrix4x4.Identity;
     float waited, foeCylinder, foeTwirl, foePull, sendWait, talking, foeTalking;
     int hang;
+    bool hostStarts = true; // who has the gun first, swaps every round
+    float foeYaw, foePitch; // where the friend is looking
 
     static readonly Matrix4x4 HalfTurn = Matrix4x4.CreateRotationY(MathF.PI);
     // the friend sits across the table, so everything they send is turned round
@@ -57,6 +59,7 @@ partial class Rulet
             Write(w, gunAt);
             WriteRot(w, held ? HeldRot : Matrix4x4.Identity);
             w.Write(cylinder); w.Write(twirl); w.Write(pull);
+            w.Write(yaw); w.Write(pitch);
         });
     }
 
@@ -74,6 +77,7 @@ partial class Rulet
         foeGunAt = Across(ReadV(r));
         foeGunRot = ReadRot(r);
         foeCylinder = r.ReadSingle(); foeTwirl = r.ReadSingle(); foePull = r.ReadSingle();
+        foeYaw = r.ReadSingle(); foePitch = r.ReadSingle();
     }
 
     // does a bullet from my gun reach the friend?
@@ -161,13 +165,14 @@ partial class Rulet
     void StartRound()
     {
         NewRound(false);
-        myTurn_ = net.Host; // the host starts
+        myTurn_ = hostStarts == net.Host;
     }
 
     void AskNewRound()
     {
         if (!net.Host) { net.Send(AskRound, w => { }); return; }
-        net.Send(Round, w => { });
+        hostStarts = !hostStarts;
+        net.Send(Round, w => w.Write(hostStarts));
         StartRound();
     }
 
@@ -189,7 +194,7 @@ partial class Rulet
         {
             if (!net.Connected) return;
             linked = true; netNote = "";
-            StartRound(); Open(Page.Play);
+            hostStarts = true; StartRound(); Open(Page.Play);
             var line_ = net;
             // runs on the microphone's own thread
             Mic.Heard = sound =>
@@ -224,7 +229,7 @@ partial class Rulet
                     Apply(byHost, live, self, hit, hostNext, left_, from, way);
                 }
                 else if (m.type == Spun && net.Host && !myTurn_) { bullet = (turns + random.Next(6)) % 6; }
-                else if (m.type == Round && !net.Host) StartRound();
+                else if (m.type == Round && !net.Host) { hostStarts = r.ReadBoolean(); StartRound(); }
                 else if (m.type == AskRound && net.Host && (dead || foeDead)) AskNewRound();
                 else if (m.type == Talk && !dead && !foeDead)
                 {
@@ -253,14 +258,25 @@ partial class Rulet
     void DrawFoe()
     {
         float z = foeHead.Z - 0.1f;
-        Box(foeHead.X, 1.0f, z, 0.34f, 0.46f, 0.17f, 0.12f, 0.14f, 0.2f);
-        Box(foeHead.X, foeDead ? 1.2f : 1.27f, z, 0.09f, 0.1f, 0.09f, 0.55f, 0.4f, 0.32f);
+        const float deg = 180 / MathF.PI;
+        float turn = foeDead ? 0 : foeYaw * deg, nod = foeDead ? 0 : foePitch * deg;
+        // the body follows half of the look, the head all of it
+        Gl.glPushMatrix();
+        Gl.glTranslatef(foeHead.X, 0, z);
+        Gl.glRotatef(turn * 0.5f, 0, 1, 0);
+        Box(0, 1.0f, 0, 0.34f, 0.46f, 0.17f, 0.12f, 0.14f, 0.2f);
+        Box(0, foeDead ? 1.2f : 1.27f, 0, 0.09f, 0.1f, 0.09f, 0.55f, 0.4f, 0.32f);
+        Gl.glPopMatrix();
         Vector3 head = foeDead ? new Vector3(foeHead.X + 0.08f, 1.26f, z - 0.05f) : foeHead;
+        Gl.glPushMatrix();
+        Gl.glTranslatef(head.X, head.Y, head.Z);
+        Gl.glRotatef(turn, 0, 1, 0);
+        Gl.glRotatef(-nod, 1, 0, 0);
         Gl.glColor3f(0.6f, 0.44f, 0.35f);
-        Ball(head, 0.105f);
-        Gl.glColor3f(0.02f, 0.02f, 0.02f);
-        foreach (float x in new[] { -0.038f, 0.038f }) Box(head.X + x, head.Y + 0.02f, head.Z + 0.1f, 0.018f, 0.012f, 0.01f, 0.02f, 0.02f, 0.02f);
-        Box(head.X, head.Y - 0.04f, head.Z + 0.098f, 0.04f, foeTalking > 0 ? 0.025f : 0.006f, 0.01f, 0.1f, 0.02f, 0.02f);
+        Ball(Vector3.Zero, 0.105f);
+        foreach (float x in new[] { -0.038f, 0.038f }) Box(x, 0.02f, 0.1f, 0.018f, 0.012f, 0.01f, 0.02f, 0.02f, 0.02f);
+        Box(0, -0.04f, 0.098f, 0.04f, foeTalking > 0 ? 0.025f : 0.006f, 0.01f, 0.1f, 0.02f, 0.02f);
+        Gl.glPopMatrix();
         if (foeRight.Elbow == Vector3.Zero) return; // nothing received yet
         DrawArm(foeRight);
         DrawArm(foeLeft);
